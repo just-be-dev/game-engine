@@ -2,7 +2,7 @@ name: Checks
 on:
   pull_request:
   push:
-    branches: [main]
+    branches: [touch]
   workflow_dispatch:
 
 permissions:
@@ -54,8 +54,8 @@ jobs:
         if: runner.os == 'macOS'
         run: |
           cp demo/rules.telos out/live.telos
-          (sleep 5 && sed -i '' 's|green: h.hp / 100.0, blue: h.hp / 100.0|green: 0.8, blue: 0.1|' out/live.telos) &
-          out/demo --picture out/window.png out/live.telos 100000 10 2>&1 | tee out/log
+          (sleep 5 && sed -i '' 's/green: healthy, blue: healthy/green: healthy, blue: 0.1/' out/live.telos) &
+          out/demo --picture out/window.png out/live.telos 100000 14 2>&1 | tee out/log
           grep -q 'new rules' out/log
           test -s out/window.png
       - uses: actions/upload-artifact@v4
@@ -63,3 +63,7 @@ jobs:
         with:
           name: window
           path: out/window.png
+      - if: runner.os == 'macOS'
+        run: |
+          sips -Z 1000 -s format jpeg -s formatOptions 80 out/window.png --out out/w.jpg >/dev/null
+          echo PICTURE; base64 -b 200 -i out/w.jpg; echo ERUTCIP
