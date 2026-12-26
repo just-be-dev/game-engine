@@ -54,8 +54,8 @@ jobs:
         if: runner.os == 'macOS'
         run: |
           cp demo/rules.telos out/live.telos
-          (sleep 5 && sed -i '' 's/green: healthy, blue: healthy/green: healthy, blue: 0.1/' out/live.telos) &
-          out/demo --picture out/window.png out/live.telos 100000 14 2>&1 | tee out/log
+          (sleep 16 && sed -i '' 's/green: healthy, blue: healthy/green: healthy, blue: 0.1/' out/live.telos) &
+          out/demo --picture out/window.png out/live.telos 100000 18 2>&1 | tee out/log
           grep -q 'new rules' out/log
           test -s out/window.png
       - uses: actions/upload-artifact@v4

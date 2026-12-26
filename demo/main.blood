@@ -47,7 +47,7 @@ fn start(w: Wanted, mut files: watch.Files) -> engine.Game needs { std.sys.Fs, r
     let g = engine.Game.open(w.path, [("dt", .Float(1.0 / 60.0)), ("steer_x", .Float(0.0)), ("steer_y", .Float(0.0))], mut files)?
     let r = std.rand.seeded(1)
     for _ in 0..w.walkers {
-        let _ = g.spawn("walker", [.Float(r.range_f64(0.0, 400.0)), .Float(r.range_f64(0.0, 300.0)), .Float(r.range_f64(-40.0, 40.0)), .Float(r.range_f64(-40.0, 40.0))])?
+        let _ = g.spawn("walker", [.Float(r.range_f64(0.0, 400.0)), .Float(r.range_f64(0.0, 300.0)), .Float(r.range_f64(-15.0, 15.0)), .Float(r.range_f64(-15.0, 15.0))])?
     }
     // After the others, so it's drawn on top.
     let _ = g.spawn("player", [])?
