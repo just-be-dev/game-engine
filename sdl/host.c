@@ -3,6 +3,10 @@
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_main.h>
 #include <stddef.h>
+#ifdef __APPLE__
+#include <objc/message.h>
+#include <objc/runtime.h>
+#endif
 #include "SDL/src/render/SDL_render_debug_font.h"
 #include "spots_shaders.h"
 
@@ -187,6 +191,20 @@ static void make_target(uint32_t width, uint32_t height) {
     host.height = height;
 }
 
+// A Mac makes the short sleeps of a program much longer when it thinks that nobody looks at it. A game would stutter.
+static void stay_awake(void) {
+#ifdef __APPLE__
+    static id activity;
+    if (activity) return;
+    // Started by the user, and in need of exact timers. The screen may still turn off.
+    const unsigned long long options = (0x00FFFFFFULL & ~(1ULL << 20)) | 0xFF00000000ULL;
+    id info = ((id (*)(Class, SEL))objc_msgSend)(objc_getClass("NSProcessInfo"), sel_registerName("processInfo"));
+    id why = ((id (*)(Class, SEL, const char *))objc_msgSend)(objc_getClass("NSString"), sel_registerName("stringWithUTF8String:"), "A game is on");
+    activity = ((id (*)(id, SEL, unsigned long long, id))objc_msgSend)(info, sel_registerName("beginActivityWithOptions:reason:"), options, why);
+    ((id (*)(id, SEL))objc_msgSend)(activity, sel_registerName("retain"));
+#endif
+}
+
 uint32_t host_open(uint32_t width, uint32_t height, const char *title, bool shown) {
     SDL_SetMainReady();
     SDL_SetAppMetadata(title, NULL, NULL);
@@ -195,6 +213,7 @@ uint32_t host_open(uint32_t width, uint32_t height, const char *title, bool show
     if (!shown) SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "offscreen");
 #endif
     if (!SDL_Init(SDL_INIT_VIDEO | (shown ? SDL_INIT_GAMEPAD : 0))) return 0;
+    if (shown) stay_awake();
     host.device = SDL_CreateGPUDevice(SDL_GPU_SHADERFORMAT_MSL | SDL_GPU_SHADERFORMAT_SPIRV, false, NULL);
     if (!host.device) return 0;
     uint32_t there = 1;

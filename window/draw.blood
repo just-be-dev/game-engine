@@ -91,10 +91,10 @@ fn Frame.text(mut f: Frame, text: str, x: f32, y: f32, size: f32, c: Color, lett
     f.run(from, sdl.Run { first: 0, count: 0, picture: letters })
 }
 
-/// Large lines in the middle of a window, the first one twice as large as the others.
+/// Large lines in the upper half of a window, the first one twice as large as the others. The middle stays free for the game.
 fn Frame.middle(mut f: Frame, text: str, width: f32, height: f32, size: f32, letters: i32) {
     let lines = [l.clone() for l in std.text.split(text, "\n")]
-    let y = (height - size * (0.75 * lines.len().to_f32() + 0.5)) / 2.0
+    let y = std.f32.max(height * 0.28 - size * (0.75 * lines.len().to_f32() + 0.5) / 2.0, 8.0)
     for i in 0..lines.len() {
         let one = if i == 0 { size } else { size / 2.0 }
         let wide: f32 = 0.0

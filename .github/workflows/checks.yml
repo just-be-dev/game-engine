@@ -85,6 +85,7 @@ jobs:
             out/swarm.png
       - if: runner.os == 'macOS'
         run: |
-          (sleep 3; for i in 1 2 3; do osascript -e 'tell application "System Events" to key code 49'; sleep 1; done; for i in 1 2 3; do for k in 124 125 123 126; do osascript -e "tell application \"System Events\" to key down $k" -e 'delay 0.4' -e "tell application \"System Events\" to key up $k"; done; done) &
+          (sleep 3; osascript -e 'tell application "System Events" to get {name, frontmost} of every process whose background only is false'; osascript -e 'tell application "System Events" to set frontmost of (first process whose name is "play") to true'; osascript -e 'tell application "System Events" to get name of first process whose frontmost is true';
+          for i in 1 2; do osascript -e 'tell application "System Events" to key code 49'; sleep 1; done; for i in 1 2 3; do for k in 124 125 123 126; do osascript -e "tell application \"System Events\" to key down $k" -e 'delay 0.4' -e "tell application \"System Events\" to key up $k"; done; done; screencapture -x out/whole.png) 2>&1 | sed 's/^/KEYS /' &
           out/play --numbers --picture out/keys.png games/swarm 12
-          for f in window swarm keys; do sips -Z 700 -s format jpeg out/$f.png --out out/$f.jpg > /dev/null; echo "PICTURE $f"; base64 -b 200 -i out/$f.jpg; echo ERUTCIP; done
+          for f in window swarm keys whole; do sips -Z 700 -s format jpeg out/$f.png --out out/$f.jpg > /dev/null; echo "PICTURE $f"; base64 -b 200 -i out/$f.jpg; echo ERUTCIP; done

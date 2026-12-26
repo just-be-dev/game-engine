@@ -10,9 +10,10 @@ pub struct Numbers {
     pub frames: u64 = 0
     /// The longest time between two frames.
     pub longest_us: u64 = 0
-    /// What of it went to ticks, and to putting the frame together. The rest was waiting for the screen, or for this computer.
+    /// What of it went to ticks, to putting the frame together, and to handing it to the screen, which may have to be waited for.
     pub longest_ticks_us: u64 = 0
     pub longest_drawing_us: u64 = 0
+    pub longest_screen_us: u64 = 0
     /// What a tick took, for most frames.
     pub rules_us: u64 = 0
 }
@@ -21,21 +22,22 @@ pub struct Numbers {
 pub struct Now { pub keys: Keys = Keys {}, pub numbers: Numbers = Numbers {} }
 
 /// The second that is under way.
-struct Count { since: u64, last: u64, second: u64 = 0, longest: (u64, u64, u64), rules: Vec<u64> = [] }
+struct Count { since: u64, last: u64, second: u64 = 0, longest: (u64, u64, u64, u64), rules: Vec<u64> = [] }
 
-/// A frame was on the screen at `now`, after so long for its ticks and for drawing it. Gives the numbers if a second is over.
-fn Count.frame(mut c: Count, now: u64, rules: u64, ticks: u64, drawing: u64) -> Option<Numbers> {
-    if now - c.last > c.longest.0 { c.longest = (now - c.last, ticks, drawing) }
+/// A frame was on the screen at `now`, after so long for its ticks, for drawing it and for handing it over. Gives the numbers if a second is over.
+fn Count.frame(mut c: Count, now: u64, rules: u64, ticks: u64, drawing: u64, screen: u64) -> Option<Numbers> {
+    if now - c.last > c.longest.0 { c.longest = (now - c.last, ticks, drawing, screen) }
     c.last = now
     c.rules.push(rules)
     if now - c.since < 1_000_000_000 { return .None }
     c.second += 1
     let n = Numbers {
         second: c.second, frames: (c.rules.len() * 1_000_000_000 + (now - c.since) / 2) / (now - c.since)
-        longest_us: c.longest.0 / 1000, longest_ticks_us: c.longest.1 / 1000, longest_drawing_us: c.longest.2 / 1000, rules_us: middle(mut c.rules) / 1000
+        longest_us: c.longest.0 / 1000, longest_ticks_us: c.longest.1 / 1000, longest_drawing_us: c.longest.2 / 1000
+        longest_screen_us: c.longest.3 / 1000, rules_us: middle(mut c.rules) / 1000
     }
     c.since = now
-    c.longest = (0, 0, 0)
+    c.longest = (0, 0, 0, 0)
     .Some(n)
 }
 
@@ -146,7 +148,7 @@ pub fn play(mut g: engine.Game, path: str, move files: watch.Files, look: Look, 
     let now = Now {}
     let frame = Frame {}
     let start = std.perf.now_ns()
-    let c = Count { since: start, last: start, longest: (0, 0, 0) }
+    let c = Count { since: start, last: start, longest: (0, 0, 0, 0) }
     let steps = Steps { last: start }
     let saves = engine.Saves.new(move files)
     scope {
@@ -159,7 +161,8 @@ pub fn play(mut g: engine.Game, path: str, move files: watch.Files, look: Look, 
             let drawing = std.perf.now_ns() - before
             // This waits for the screen, unless the window can't be seen.
             let _ = frame.show(false)
-            if c.frame(std.perf.now_ns(), g.took_ns, ticking, drawing) is .Some(x) { now.numbers = x }
+            let after = std.perf.now_ns()
+            if c.frame(after, g.took_ns, ticking, drawing, after - before - drawing) is .Some(x) { now.numbers = x }
             let ticks = steps.due(std.perf.now_ns())
             while ticks == 0 {
                 std.time.sleep(std.time.nanos(steps.wait()))
@@ -242,7 +245,7 @@ fn told(g: engine.Game, n: Numbers) -> str {
 pub fn Numbers.told(n: Numbers) -> str { "${n.frames} frames a second, longest ${ms(n.longest_us)} ms, rules ${ms(n.rules_us)} ms" }
 
 /// More of it, for the terminal.
-pub fn Numbers.told_all(n: Numbers) -> str { "${n.told()}. In the longest, rules took ${ms(n.longest_ticks_us)} and drawing ${ms(n.longest_drawing_us)}" }
+pub fn Numbers.told_all(n: Numbers) -> str { "${n.told()}. In the longest, rules took ${ms(n.longest_ticks_us)}, drawing ${ms(n.longest_drawing_us)} and the screen ${ms(n.longest_screen_us)}" }
 
 /// Thousandths with one digit after the point.
 fn ms(us: u64) -> str { "${us / 1000}.${us % 1000 / 100}" }
