@@ -24,51 +24,38 @@ fn game(rules: str) -> engine.Game fails { engine.Refused } {
     engine.Game.new(move s, [("steer_x", .Float(0.0))])?
 }
 
-fn event(kind: u32, a: i32, b: i32, mods: u32) -> ui.engine.HostEvent { ui.engine.HostEvent { kind, mods, a, b, t_ns: 1u64 } }
-
-fn pressed(key: i32) -> ui.engine.HostEvent { event(ui.engine.EV_KEY, key, 0, 0u32) }
-
-fn released(key: i32) -> ui.engine.HostEvent { event(ui.engine.EV_KEY_UP, key, 0, 0u32) }
-
-fn typed(c: i32) -> ui.engine.HostEvent { event(ui.engine.EV_TEXT, 0, c, 0u32) }
-
-test "a key is down until it's let go" {
-    let k = Keys {}
-    k.note(pressed(RIGHT))
+test "a key is down until it's let go, and a short press lasts for the ticks that follow" {
+    let k = Keys { fresh: [UP], held: [RIGHT] }
+    assert k.down(UP) && k.down(RIGHT) && !k.down(LEFT)
     k.settle()
-    assert k.down(RIGHT) && k.way(LEFT, RIGHT) == 1.0
-    k.note(pressed(LEFT))
-    assert k.way(LEFT, RIGHT) == 0.0
-    k.note(released(RIGHT))
-    k.settle()
-    assert !k.down(RIGHT) && k.way(LEFT, RIGHT) == -1.0
+    assert !k.down(UP) && k.down(RIGHT)
 }
 
-test "a short press lasts for the ticks that follow" {
-    let k = Keys {}
-    k.note(typed('w'))
-    k.note(released('w'))
-    assert k.down('w')
-    k.settle()
-    assert !k.down('w')
+test "nobody is faster on a diagonal" {
+    assert Keys { held: [RIGHT] }.steer() == (1.0, 0.0)
+    assert Keys { held: [RIGHT, sdl.KEY_D] }.steer() == (1.0, 0.0)
+    assert Keys { held: [LEFT, RIGHT, sdl.KEY_W] }.steer() == (0.0, -1.0)
+    let (x, y) = Keys { held: [sdl.KEY_A, sdl.KEY_S] }.steer()
+    assert x < 0.0 && y > 0.0 && (x * x + y * y - 1.0).abs() < 0.0001
+    assert Keys { stick_x: 0.5 }.steer() == (0.5, 0.0)
 }
 
-test "a letter is the same key with Shift" {
-    let k = Keys {}
-    k.note(typed('W'))
-    assert k.down('w')
-    k.note(released('w'))
-    k.settle()
-    assert !k.down('w')
+test "a stick that nobody touches is still" {
+    assert past(0.1, -0.1) == (0.0, 0.0) && past(0.5, 0.0) == (0.5, 0.0)
 }
 
-test "nothing stays down when the window is left, and Command is for the system" {
+test "the gamepad's buttons steer like its stick, and going is a press" {
     let k = Keys {}
-    k.note(pressed(UP))
-    k.note(event(ui.engine.EV_BLUR, 0, 0, 0u32))
-    assert !k.down(UP)
-    k.note(event(ui.engine.EV_KEY, 'w', 0, COMMAND))
-    assert !k.down('w')
+    k.pad_says(0.5, 0.0, sdl.PAD_SOUTH)
+    assert k.steer() == (0.5, 0.0) && k.go()
+    k.settle()
+    k.pad_says(0.0, 0.0, sdl.PAD_SOUTH | sdl.PAD_LEFT)
+    assert k.steer() == (-1.0, 0.0) && !k.go()
+}
+
+test "go is a press, and not a key that is held" {
+    assert Keys { fresh: [SPACE] }.go() && Keys { pad_fresh: true }.go()
+    assert !Keys { held: [SPACE, ENTER], pad: true }.go()
 }
 
 /// How many ticks each of `frames` gets, `gap` apart, give or take `off`.
@@ -112,59 +99,76 @@ test "a frame has a dot for whoever has a place" {
         g.set("steer_x", .Float(1.0))
         g.tick()
         assert g.world.get(player, "Position", "x") is .Some(x) && x == columns.Value.Float(102.0)
-        let out: Vec<ui.engine.QuadInst> = []
-        dots(g.world, fit((400.0, 300.0), (800.0, 600.0)), mut out)
-        assert out.len() == 2
-        // In the middle of the dot is where it is, twice as large.
-        assert std.simd.f32x4.to_array(out[0].rect) == [19.0, 39.0, 2.0, 2.0]
-        assert std.simd.f32x4.to_array(out[1].rect) == [184.0, 80.0, 40.0, 40.0]
+        let f = Frame {}
+        f.things(g.world, [Art { component: "Steered", picture: 3, size: 12.0 }], fit((400.0, 300.0), (800.0, 600.0)))
+        assert f.spots.len() == 2 && f.runs.len() == 2
+        assert f.spots[0].x == 10.0 && f.spots[0].y == 20.0 && f.spots[0].size == 1.0 && f.runs[0].picture == sdl.DOTS && f.runs[0].scale == 2.0
+        // The second has a picture, and is as large as its dot.
+        assert f.spots[1].x == 102.0 && f.spots[1].size == 20.0 && f.spots[1].green == 255 && f.spots[1].red == 0
+        assert f.runs[1].first == 1 && f.runs[1].count == 1 && f.runs[1].picture == 3
     }
 }
 
-test "what is wrong is on the screen" {
-    provide { rt.Code.None } {
-        let g = game(RULES.replace("steer_x * s.speed", "steer_x / 0.0"))?
-        let _ = g.spawn("player", [.Float(100.0), .Float(50.0)])?
-        g.tick()
-        g.broken = "rules.telos:1:1: error\nsomething"
-        let fb = ui.engine.FrameBuffers.new()
-        let bytes: Vec<u8> = []
-        paint(g, Numbers {}, (400.0, 300.0), (800.0, 600.0), mut fb, mut bytes)
-        let text = std.text.from_utf8_lossy(bytes[..])
-        assert text.contains("1 things") && text.contains("the old rules go on: rules.telos:1:1") && text.contains("steer is paused: ")
-        assert fb.runs.len() >= 4
-    }
+test "words are cut where a space is" {
+    let out: Vec<str> = []
+    wrap("one two three", 9, mut out)
+    wrap("", 9, mut out)
+    wrap("a-long-word", 4, mut out)
+    assert out == ["one two", "  three", "", "a-long-word"]
 }
 
-fn pixel(p: Vec<u8>, x: u64, y: u64) -> (u8, u8, u8) {
-    let i = (y * 400 + x) * 4
-    (p[i], p[i + 1], p[i + 2])
-}
-
-/// Where there's a graphics card, draw a frame without a window and look at it.
-test "the picture shows the dots" {
-    provide { rt.Code.None, ui.WindowHost } {
-        let sh = ui.Window.open(400.0, 300.0, "test", ui.tokens.Theme.Dark, ui.SurfaceMode.Headless { scale: ui.BackingScale.Scale1x })
-        if !sh.is_open() { return }
-        let g = game(RULES)?
-        let _ = g.spawn("player", [.Float(200.0), .Float(150.0)])?
-        let bytes: Vec<u8> = []
-        paint(g, Numbers {}, (400.0, 300.0), (400.0, 300.0), mut sh.core.fb, mut bytes)
-        let _ = sh.flush_offscreen(bytes[..], ui.engine.FrameKind.Paint, true)
-        let size = sh.pixel_size()
-        assert size.w == 400u32 && size.h == 300u32
-        let pixels: Vec<u8> = [0u8; 480000].to_vec()
-        assert sh.read_pixels(mut pixels[..]) == 480000
-        // Green in the middle of the dot, and nearly black beside it. Red and blue are 0 whichever comes first.
-        let on = pixel(pixels, 200, 150)
-        let off = pixel(pixels, 200, 170)
-        assert on.0 < 20u8 && on.1 > 240u8 && on.2 < 20u8
-        assert off.1 < 60u8
-        sh.close()
-    }
+test "a letter is a cell of the picture of letters, and a space is only room" {
+    let f = Frame {}
+    f.text("A é", 10.0, 0.0, 8.0, PLAIN, 0)
+    assert f.spots.len() == 2 && f.runs.len() == 1 && f.runs[0].count == 2
+    assert f.spots[0].cell == 33 && f.spots[0].x == 14.0 && f.spots[1].cell == 31 && f.spots[1].x == 30.0
 }
 
 test "slow rules don't have to catch up" {
     assert worth(4, 0) == 4 && worth(4, 2_000_000) == 4 && worth(4, 5_000_000) == 3
     assert worth(4, 15_000_000) == 2 && worth(1, 40_000_000) == 1 && worth(0, 40_000_000) == 0
+}
+
+/// The color of a pixel, 0xRRGGBB.
+fn red(x: u32, y: u32) -> u32 needs { sdl.Host } { sdl.Host.pixel(x, y) >> 16 }
+
+/// Where there's a graphics card, or something that does its work, draw a frame that nobody sees and look at it.
+test "the picture shows the dots, turned pictures and what is wrong" {
+    provide { rt.Code.None, sdl.Host } {
+        let _ = open((400.0, 300.0), "test", false) catch { _ => return }
+        let shelf = Shelf { folder: "", letters: sdl.Host.letters() }
+        let g = game(RULES)?
+        let _ = g.spawn("player", [.Float(200.0), .Float(150.0)])?
+        let f = Frame {}
+        // More than are on their way at once.
+        for _ in 0..5 {
+            f.paint(g, Numbers {}, (400.0, 300.0), shelf)
+            assert f.show(true)
+        }
+        // Green in the middle of the dot and at its edge, and nearly black beside it.
+        assert sdl.Host.pixel(200, 150) == 0x00FF00 && sdl.Host.pixel(208, 150) == 0x00FF00
+        assert sdl.Host.pixel(200, 162) == 0x181920 && sdl.Host.pixel(208, 158) == 0x181920
+        g.broken = "it's wrong"
+        let before = bright(36, 50)
+        f.paint(g, Numbers {}, (400.0, 300.0), shelf)
+        assert f.show(true)
+        let after = bright(36, 50)
+        // An L of letters: a picture that is turned a quarter to the right.
+        f.spots.clear()
+        f.runs.clear()
+        f.text("L", 100.0, 100.0, 80.0, PLAIN, shelf.letters)
+        let upright = f.show(true) && red(120, 120) > 150 && red(165, 160) > 150 && red(165, 120) < 50
+        f.spots[0].angle = 1.5707964
+        let turned = f.show(true) && red(160, 120) > 150 && red(120, 165) > 150 && red(160, 165) < 50
+        sdl.Host.close()
+        assert before == 0 && after > 20
+        assert upright && turned
+    }
+}
+
+/// How many pixels in a strip are light.
+fn bright(top: u32, bottom: u32) -> u64 needs { sdl.Host } {
+    let n: u64 = 0
+    for x in 10u32..200u32 { for y in top..bottom { if red(x, y) > 200 { n += 1 } } }
+    n
 }

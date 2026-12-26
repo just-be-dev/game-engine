@@ -1,0 +1,58 @@
+/// A window, what the player holds down, sounds, and many things to draw at once. `host.h` says what each of these does. All of it
+/// belongs on the thread that `main` runs on.
+namespace sdl
+
+/// One thing to draw. `size` is how wide it is, or how high if it's higher, `angle` turns it to the right, and `cell` says which part of
+/// its picture it is.
+@repr(C) @derive(Copy)
+pub struct Spot { pub x: f32, pub y: f32, pub size: f32, pub angle: f32 = 0.0, pub red: u8 = 255, pub green: u8 = 255, pub blue: u8 = 255, pub alpha: u8 = 255, pub cell: u32 = 0 }
+
+/// `count` spots after each other that look alike. `picture` is one that was loaded, `DOTS` or `BOXES`. A box is `wide` by `high`, where the
+/// longer one is 1. In the window they are at their place times `scale`, plus `left` and `top`.
+@repr(C) @derive(Copy)
+pub struct Run { pub first: u32, pub count: u32, pub picture: i32, pub wide: f32 = 1.0, pub high: f32 = 1.0, pub scale: f32 = 1.0, pub left: f32 = 0.0, pub top: f32 = 0.0 }
+
+pub const DOTS: i32 = -1
+pub const BOXES: i32 = -2
+
+/// What `open` finds.
+pub const WINDOW: u32 = 2
+pub const SOUND: u32 = 4
+
+/// Keys by where they are on an American keyboard, whatever is printed on them.
+pub const KEY_A: u32 = 4
+pub const KEY_D: u32 = 7
+pub const KEY_S: u32 = 22
+pub const KEY_W: u32 = 26
+pub const KEY_ENTER: u32 = 40
+pub const KEY_SPACE: u32 = 44
+pub const KEY_RIGHT: u32 = 79
+pub const KEY_LEFT: u32 = 80
+pub const KEY_DOWN: u32 = 81
+pub const KEY_UP: u32 = 82
+
+/// Buttons of a gamepad, by their bit. South is A on an Xbox pad and the cross on a PlayStation one.
+pub const PAD_SOUTH: u32 = 0x1
+pub const PAD_START: u32 = 0x40
+pub const PAD_UP: u32 = 0x800
+pub const PAD_DOWN: u32 = 0x1000
+pub const PAD_LEFT: u32 = 0x2000
+pub const PAD_RIGHT: u32 = 0x4000
+
+pub extern service Host {
+    fn open(width: u32, height: u32, title: std.ffi.CStr, shown: bool) -> u32 = "host_open"
+    fn close() = "host_close"
+    fn error() -> std.ffi.CStr = "host_error"
+    fn size(@ptr mut size: [f32]) = "host_size"
+    fn look() -> bool = "host_look"
+    fn pressed() -> u32 = "host_pressed"
+    fn held(key: u32) -> bool = "host_held"
+    fn pad(@ptr mut stick: [f32], @ptr mut buttons: [u32]) -> bool = "host_pad"
+    fn picture(path: std.ffi.CStr, cell: u32, @ptr mut size: [u32]) -> i32 = "host_picture"
+    fn letters() -> i32 = "host_letters"
+    fn draw(@ptr spots: [Spot], spot_count: u32, @ptr runs: [Run], run_count: u32, @ptr ground: [f32], finish: bool) -> bool = "host_draw"
+    fn pixel(x: u32, y: u32) -> u32 = "host_pixel"
+    fn save(path: std.ffi.CStr) -> bool = "host_save"
+    fn sound(path: std.ffi.CStr) -> i32 = "host_sound"
+    fn play(sound: i32, volume: f32, pitch: f32) = "host_play"
+}

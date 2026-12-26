@@ -8,6 +8,7 @@ pub fn Game.update(mut g: Game, move script: columns.Script) needs { rt.Code } f
     let systems = systems_of(script, g.inputs)?
     let wishes = wishes_of(script)?
     for i in 0..g.world.groups.len() { fit(mut g.world.groups[i], mut g.script, mut script, mut g.notes) }
+    g.version += 1
     g.systems = move systems
     g.wishes = move wishes
     g.script = move script

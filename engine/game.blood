@@ -33,6 +33,8 @@ pub struct Game {
     pub ticks: u64
     /// How long the last tick took.
     pub took_ns: u64 = 0
+    /// Goes up with every script that takes over.
+    pub version: u64 = 0
     /// Why the script as it was last saved isn't in use. Empty if it is.
     pub broken: str = ""
     /// What the player of the engine should know, since the last `take_notes`.
@@ -118,7 +120,7 @@ fn wishes_of(s: columns.Script) -> Vec<Wish> fails { Refused } {
             out.push(.Despawn)
             continue
         }
-        let name = maker_of(o.name)
+        let name = small_name(o.name)
         let kinds = [p.1 for p in o.params]
         let .Some(f) = s.functions.find_index({ f => f.name == name && f.takes().is_empty() && f.asks.is_empty() && !f.gives.is_empty() && f.arguments() == kinds }) else {
             fail Refused { why: "World.${o.name} makes what `fn $name(${std.text.join([written(k) for k in kinds], ", ")})` gives, and the script has no such function that gives components" }
@@ -132,7 +134,7 @@ const LARGE: str = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
 const SMALL: str = "abcdefghijklmnopqrstuvwxyz"
 
 /// `big_spark` for `BigSpark`.
-fn maker_of(operation: str) -> str {
+pub fn small_name(operation: str) -> str {
     let out: str = ""
     for i in 0..operation.len() {
         let one = operation[i..i + 1]
@@ -152,6 +154,9 @@ fn Game.say_slow(mut g: Game) {
         if calls != "" { g.notes.push("${s.name} is slow: $calls") }
     }
 }
+
+/// Have the player of the engine know.
+pub fn Game.note(mut g: Game, what: str) { g.notes.push(what.clone()) }
 
 /// Take what there is to know.
 pub fn Game.take_notes(mut g: Game) -> Vec<str> { std.mem.take(mut g.notes) }

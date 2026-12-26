@@ -13,7 +13,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Cloc
         std.sys.Stdio.eprintln(USAGE)
         return 64
     }
-    provide { std.tasks.PoolTasks, rt.Code.None, ui.WindowHost } { run(w)? }
+    provide { std.tasks.PoolTasks, rt.Code.None, sdl.Host } { run(w)? }
 }
 
 fn wanted(args: Vec<str>) -> Option<Wanted> {
@@ -54,7 +54,7 @@ fn start(w: Wanted, mut files: watch.Files) -> engine.Game needs { std.sys.Fs, r
     g
 }
 
-fn run(w: Wanted) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.tasks.Tasks, rt.Code, ui.WindowHost } fails { std.sys.IoError } {
+fn run(w: Wanted) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.tasks.Tasks, rt.Code, sdl.Host } fails { std.sys.IoError } {
     let files = watch.Files.new()
     let g = start(w, mut files) catch { engine.Refused { why } | engine.NotMade { why } => {
         std.sys.Stdio.eprintln(why)
@@ -98,13 +98,12 @@ fn run(w: Wanted) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.ta
         } }
         return 0
     }
-    std.sys.Stdio.eprintln("Steer with the arrow keys or WASD.")
+    std.sys.Stdio.eprintln("Steer with the arrow keys, WASD or a gamepad.")
     let told: u64 = 0
     window.play(mut g, w.path, move files, window.Look { title: "Walkers", world: WORLD, picture: w.picture.clone() }) { mut g, now => {
-        let x = now.keys.way(window.LEFT, window.RIGHT) + now.keys.way('a', 'd')
-        let y = now.keys.way(window.UP, window.DOWN) + now.keys.way('w', 's')
-        g.set("steer_x", .Float(std.f64.min(std.f64.max(x, -1.0), 1.0)))
-        g.set("steer_y", .Float(std.f64.min(std.f64.max(y, -1.0), 1.0)))
+        let (x, y) = now.keys.steer()
+        g.set("steer_x", .Float(x))
+        g.set("steer_y", .Float(y))
         tell(mut g)
         if now.numbers.second > told {
             told = now.numbers.second

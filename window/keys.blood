@@ -1,53 +1,77 @@
-/// The keys that are down.
+/// What the player holds down, on the keyboard or on a gamepad.
 namespace window
 
-/// A letter or a digit is itself, `'w'`, also while Shift is down.
-pub const UP: i32 = ui.engine.HOST_KEY_UP
-pub const DOWN: i32 = ui.engine.HOST_KEY_DOWN
-pub const LEFT: i32 = ui.engine.HOST_KEY_LEFT
-pub const RIGHT: i32 = ui.engine.HOST_KEY_RIGHT
-pub const SPACE: i32 = ui.engine.HOST_KEY_SPACE
-
-const COMMAND: u32 = 1u32
-const FIRST_CAPITAL: i32 = 'A'
-const LAST_CAPITAL: i32 = 'Z'
+/// Keys by where they are on an American keyboard, whatever is printed on them.
+pub const UP: u32 = sdl.KEY_UP
+pub const DOWN: u32 = sdl.KEY_DOWN
+pub const LEFT: u32 = sdl.KEY_LEFT
+pub const RIGHT: u32 = sdl.KEY_RIGHT
+pub const SPACE: u32 = sdl.KEY_SPACE
+pub const ENTER: u32 = sdl.KEY_ENTER
 
 pub struct Keys {
-    held: Vec<i32> = []
-    /// What was let go since the last `settle`. It still counts, so that a short press isn't lost between two ticks.
-    left: Vec<i32> = []
+    /// What went down since the last `settle`. It counts until then, so that a short press isn't lost between two ticks.
+    fresh: Vec<u32> = []
+    held: Vec<u32> = []
+    /// The left stick and the pad below it, from -1 to 1.
+    stick_x: f64 = 0.0
+    stick_y: f64 = 0.0
+    /// The button of the gamepad is down.
+    pad: bool = false
+    /// It went down since the last `settle`.
+    pad_fresh: bool = false
 }
 
-pub fn Keys.down(k: Keys, key: i32) -> bool { k.held.contains(key) }
+pub fn Keys.down(k: Keys, key: u32) -> bool { k.held.contains(key) || k.fresh.contains(key) }
 
 /// -1 for the first key, 1 for the second, 0 for both or none.
-pub fn Keys.way(k: Keys, less: i32, more: i32) -> f64 { (if k.down(more) { 1.0 } else { 0.0 }) - (if k.down(less) { 1.0 } else { 0.0 }) }
+fn Keys.way(k: Keys, less: u32, more: u32) -> f64 { (if k.down(more) { 1.0 } else { 0.0 }) - (if k.down(less) { 1.0 } else { 0.0 }) }
 
-/// Take note of what happened at the keyboard.
-fn Keys.note(mut k: Keys, e: ui.engine.HostEvent) {
-    let repeat = e.mods & ui.engine.MOD_REPEAT != 0u32
-    if e.kind == ui.engine.EV_BLUR {
-        // Nobody tells this window of what is let go in another.
-        k.held.clear()
-        k.left.clear()
-    } else if e.kind == ui.engine.EV_KEY_UP {
-        if k.held.contains(e.a) { k.left.push(e.a) }
-    } else if e.kind == ui.engine.EV_KEY && e.mods & COMMAND == 0u32 {
-        k.press(e.a, repeat)
-    } else if e.kind == ui.engine.EV_TEXT {
-        // A key that types something arrives as what it typed.
-        k.press(if e.b >= FIRST_CAPITAL && e.b <= LAST_CAPITAL { e.b + 32 } else { e.b }, repeat)
+/// Where the player steers: right and down, 1 at most. The arrow keys, WASD and a gamepad all do.
+pub fn Keys.steer(k: Keys) -> (f64, f64) { level(k.way(LEFT, RIGHT) + k.way(sdl.KEY_A, sdl.KEY_D) + k.stick_x, k.way(UP, DOWN) + k.way(sdl.KEY_W, sdl.KEY_S) + k.stick_y) }
+
+/// No longer than 1, so that nobody is faster on a diagonal.
+fn level(x: f64, y: f64) -> (f64, f64) {
+    let far = (x * x + y * y).sqrt()
+    if far > 1.0 { (x / far, y / far) } else { (x, y) }
+}
+
+/// The space bar, Enter, or A on a gamepad, was pressed.
+pub fn Keys.go(k: Keys) -> bool { k.fresh.contains(SPACE) || k.fresh.contains(ENTER) || k.pad_fresh }
+
+const WATCHED: [u32; 10] = [UP, DOWN, LEFT, RIGHT, SPACE, ENTER, sdl.KEY_W, sdl.KEY_A, sdl.KEY_S, sdl.KEY_D]
+
+/// Look at the keyboard and the first gamepad. False once the window is to be closed.
+fn Keys.look(mut k: Keys) -> bool needs { sdl.Host } {
+    let on = sdl.Host.look()
+    loop {
+        let key = sdl.Host.pressed()
+        if key == 0 { break }
+        k.fresh.push(key)
     }
+    k.held.clear()
+    for key in WATCHED { if sdl.Host.held(key) { k.held.push(key) } }
+    let stick: [f32; 2] = [0.0, 0.0]
+    let buttons: [u32; 1] = [0]
+    let _ = sdl.Host.pad(mut stick[..], mut buttons[..])
+    k.pad_says(stick[0], stick[1], buttons[0])
+    on
 }
 
-fn Keys.press(mut k: Keys, key: i32, repeat: bool) {
-    if repeat && k.left.contains(key) { return }
-    k.left.retain({ x => x != key })
-    if !k.held.contains(key) { k.held.push(key) }
+fn Keys.pad_says(mut k: Keys, x: f32, y: f32, buttons: u32) {
+    let (x, y) = past(x, y)
+    k.stick_x = if buttons & sdl.PAD_LEFT != 0 { -1.0 } else if buttons & sdl.PAD_RIGHT != 0 { 1.0 } else { x }
+    k.stick_y = if buttons & sdl.PAD_UP != 0 { -1.0 } else if buttons & sdl.PAD_DOWN != 0 { 1.0 } else { y }
+    let pressed = buttons & (sdl.PAD_SOUTH | sdl.PAD_START) != 0
+    k.pad_fresh = k.pad_fresh || pressed && !k.pad
+    k.pad = pressed
 }
 
-/// The ticks have seen the keys: forget those that were let go.
+/// A stick that nobody touches isn't quite in the middle.
+fn past(x: f32, y: f32) -> (f64, f64) { if x * x + y * y < 0.04 { (0.0, 0.0) } else { (x.to_f64(), y.to_f64()) } }
+
+/// The ticks have seen what was pressed.
 fn Keys.settle(mut k: Keys) {
-    let left = std.mem.take(mut k.left)
-    k.held.retain({ x => !left.contains(x) })
+    k.fresh.clear()
+    k.pad_fresh = false
 }

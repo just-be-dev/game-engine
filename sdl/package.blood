@@ -1,0 +1,16 @@
+/// SDL 3, which `build.sh` compiles from its source in `SDL/`, and `host.c`, which is what the engine asks of it (`README.md`).
+Package {
+    name: "sdl"
+    ffi: Ffi {
+        symbols: ["host_*"]
+        common: Link {
+            include_dirs: ["SDL/include"]
+            c_sources: ["host.c"]
+            c_flags: ["-std=gnu17", "-O2"]
+            lib_dirs: ["lib"]
+            libs: ["SDL3"]
+        }
+        macos: Link { frameworks: ["AVFoundation", "AudioToolbox", "Carbon", "Cocoa", "CoreAudio", "CoreGraphics", "CoreHaptics", "CoreMedia", "CoreVideo", "ForceFeedback", "Foundation", "GameController", "IOKit", "Metal", "QuartzCore", "UniformTypeIdentifiers"] }
+        linux: Link { libs: ["m", "dl", "pthread"] }
+    }
+}

@@ -141,7 +141,7 @@ test "what a script can't ask for" {
     assert refusal(sparks("pub fn spark(", "pub fn sparkle("))? == "World.Spark makes what `fn spark(Float, Float, Float)` gives, and the script has no such function that gives components"
     assert refusal(sparks("type Body = { radius: Float }", "type Body = { size: Float }").replace("radius:", "size:"))?.starts_with("hurt runs for things that touch, so the script needs ")
     assert refusal("$SPARKS\neffect Sound = Play(n: Int) -> ()\npub fn sing(h: Health) -> () requires Sound {\n    Sound.Play(1)\n}\n")? == "sing asks for something of Sound, and the engine has only `World`"
-    assert maker_of("BigRedSpark") == "big_red_spark"
+    assert small_name("BigRedSpark") == "big_red_spark"
 }
 
 const WIDTHS: [f64; 4] = [5.0, 40.0, 1000.0, 1.0e7]

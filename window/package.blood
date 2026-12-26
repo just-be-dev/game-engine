@@ -3,8 +3,7 @@ Package {
     ffi: Ffi {}
     deps: [
         Dep { name: "engine", source: .Path { path: "../engine" }, allow_ffi: true }
+        Dep { name: "sdl", source: .Path { path: "../sdl" }, allow_ffi: true }
         Dep { name: "telos", source: .Path { path: "../telos/blood" }, allow_ffi: true }
-        // Blood's window. Only its lower layer is used here: no widgets and no layout.
-        Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
     ]
 }
