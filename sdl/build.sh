@@ -13,14 +13,15 @@ files=$(ls src/*.c src/atomic/*.c src/audio/*.c src/audio/dummy/*.c src/audio/di
     src/cpuinfo/*.c src/dialog/*.c src/dynapi/*.c src/events/*.c src/filesystem/*.c src/filesystem/posix/*.c src/gpu/*.c src/haptic/*.c \
     src/haptic/dummy/*.c src/haptic/hidapi/*.c src/hidapi/*.c src/io/*.c src/io/generic/*.c src/joystick/*.c src/joystick/hidapi/*.c \
     src/joystick/virtual/*.c src/libm/*.c src/loadso/dlopen/*.c src/locale/*.c src/main/*.c src/main/generic/*.c src/misc/*.c src/power/*.c \
-    src/process/*.c src/process/posix/*.c src/render/*.c src/sensor/*.c src/sensor/dummy/*.c src/stdlib/*.c src/storage/*.c src/storage/generic/*.c \
+    src/process/*.c src/process/posix/*.c src/render/*.c src/render/software/*.c src/sensor/*.c src/sensor/dummy/*.c src/stdlib/*.c src/storage/*.c src/storage/generic/*.c \
     src/storage/steam/*.c src/thread/*.c src/thread/pthread/*.c src/time/*.c src/time/unix/*.c src/timer/*.c src/timer/unix/*.c \
     src/tray/SDL_tray_utils.c src/video/*.c src/video/dummy/*.c src/video/offscreen/*.c src/video/yuv2rgb/*.c)
 case "$(uname -s)" in
     Darwin)
         files="$files $(ls src/audio/coreaudio/*.m src/dialog/cocoa/*.m src/filesystem/cocoa/*.m src/gpu/metal/*.m src/joystick/apple/*.m \
             src/joystick/darwin/*.c src/locale/macos/*.m src/misc/macos/*.m src/power/macos/*.c src/tray/cocoa/*.m src/video/cocoa/*.m)"
-        flags="-fobjc-arc"
+        # No newer than what Blood links for.
+        flags="-fobjc-arc -mmacosx-version-min=13.0"
         ;;
     Linux)
         files="$files $(ls src/audio/alsa/*.c src/core/linux/SDL_evdev*.c src/core/linux/SDL_threadprio.c src/core/unix/*.c src/dialog/dummy/*.c \
