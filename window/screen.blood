@@ -1,0 +1,179 @@
+/// The window, and what draws into it.
+///
+/// All the spots of a frame go to the graphics card at once, and it draws each run of them in one go. That's what makes 100,000 of
+/// them cheap.
+namespace window
+
+const VERTEX: std.ffi.CStr = c"#version 330 core
+layout(location = 0) in vec2 at;
+layout(location = 1) in float size;
+layout(location = 2) in float angle;
+layout(location = 3) in vec4 color;
+uniform vec4 view;   // from the world to the window: times xy, plus zw
+uniform vec4 shape;  // how wide and high the picture is, 1 the longer way, and how many pixels one step in the world has
+out vec2 corner;
+flat out vec4 tint;
+flat out float half_size;
+const vec2 corners[6] = vec2[6](vec2(-1, -1), vec2(-1, 1), vec2(1, 1), vec2(-1, -1), vec2(1, 1), vec2(1, -1));
+void main() {
+    half_size = size * shape.z / 2.0;
+    // A dot gets one more pixel around it for its smooth edge.
+    float more = shape.w > 0.5 ? 1.0 : (half_size + 1.0) / max(half_size, 0.001);
+    corner = corners[gl_VertexID] * more;
+    vec2 p = corner * shape.xy * size / 2.0;
+    float s = sin(angle), c = cos(angle);
+    gl_Position = vec4((at + vec2(p.x * c - p.y * s, p.x * s + p.y * c)) * view.xy + view.zw, 0, 1);
+    tint = color;
+}"
+
+const FRAGMENT: std.ffi.CStr = c"#version 330 core
+in vec2 corner;
+flat in vec4 tint;
+flat in float half_size;
+uniform vec4 shape;
+uniform sampler2D picture;
+out vec4 color;
+void main() {
+    if (shape.w > 0.5) {
+        color = texture(picture, corner * 0.5 + 0.5) * tint;
+    } else {
+        color = vec4(tint.rgb, tint.a * clamp(half_size - length(corner) * half_size + 0.5, 0.0, 1.0));
+    }
+}"
+
+/// How many frames can be on their way to the screen at once. Each has a buffer of its own, so none waits for another.
+const BUFFERS: u64 = 3
+
+struct Screen {
+    shader: u32
+    view: i32
+    shape: i32
+    arrays: Vec<u32> = []
+    buffers: Vec<u32> = []
+    /// How many spots each buffer has room for.
+    room: Vec<u64> = [0, 0, 0]
+    next: u64 = 0
+    pictures: Vec<raylib.Texture> = []
+}
+
+/// Why there is no window.
+pub struct NoWindow { pub why: str }
+
+fn Screen.open(size: (f32, f32), title: str, hidden: bool) -> Screen needs { raylib.Raylib } fails { NoWindow } {
+    raylib.Raylib.set_trace_log_level(raylib.LOG_WARNING)
+    raylib.Raylib.set_config_flags(raylib.RESIZABLE | raylib.HIGH_DPI | raylib.ALWAYS_RUN | (if hidden { raylib.HIDDEN } else { raylib.VSYNC }))
+    provide { std.mem.Arena } { raylib.Raylib.init_window(size.0.to_i32(), size.1.to_i32(), c_text(title)) }
+    if !raylib.Raylib.is_window_ready() { fail NoWindow { why: "no window can be opened here" } }
+    // Escape is for the game.
+    raylib.Raylib.set_exit_key(0)
+    raylib.Raylib.set_window_min_size(320, 240)
+    let shader = raylib.Raylib.rl_load_shader(VERTEX, FRAGMENT)
+    let s = Screen { shader, view: raylib.Raylib.rl_uniform(shader, c"view"), shape: raylib.Raylib.rl_uniform(shader, c"shape") }
+    for _ in 0..BUFFERS {
+        s.arrays.push(raylib.Raylib.rl_load_array())
+        s.buffers.push(0)
+    }
+    s
+}
+
+fn Screen.close(mut s: Screen) needs { raylib.Raylib } {
+    for t in s.pictures { raylib.Raylib.unload_texture(t) }
+    for i in 0..BUFFERS {
+        if s.room[i] > 0 { raylib.Raylib.rl_unload_buffer(s.buffers[i]) }
+        raylib.Raylib.rl_unload_array(s.arrays[i])
+    }
+    raylib.Raylib.rl_unload_shader(s.shader)
+    raylib.Raylib.close_window()
+}
+
+/// How large the window is.
+fn room() -> (f32, f32) needs { raylib.Raylib } { (raylib.Raylib.screen_width().to_f32(), raylib.Raylib.screen_height().to_f32()) }
+
+/// Draw the spots, with the world where `f` puts it in a window of `size`.
+fn Screen.draw(mut s: Screen, spots: Spots, f: Fit, size: (f32, f32)) needs { raylib.Raylib } {
+    if spots.all.is_empty() { return }
+    // What was drawn before belongs below.
+    raylib.Raylib.rl_flush()
+    let i = s.next
+    s.next = (i + 1) % BUFFERS
+    let _ = raylib.Raylib.rl_enable_array(s.arrays[i])
+    if s.room[i] < spots.all.len() {
+        if s.room[i] > 0 { raylib.Raylib.rl_unload_buffer(s.buffers[i]) }
+        s.room[i] = spots.all.len() * 5 / 4 + 256
+        s.buffers[i] = raylib.Raylib.rl_reserve_buffer(.None, (s.room[i] * raylib.SPOT_BYTES).to_i32(), true)
+        for a in 0u32..4u32 {
+            raylib.Raylib.rl_enable_attribute(a)
+            raylib.Raylib.rl_attribute_divisor(a, 1)
+        }
+    }
+    raylib.Raylib.rl_fill_buffer(s.buffers[i], spots.all[..], (spots.all.len() * raylib.SPOT_BYTES).to_i32(), 0)
+    raylib.Raylib.rl_enable_buffer(s.buffers[i])
+    raylib.Raylib.rl_enable_shader(s.shader)
+    let (sx, sy) = (2.0 * f.scale / size.0, -2.0 * f.scale / size.1)
+    raylib.Raylib.rl_set_floats(s.view, [sx, sy, 2.0 * f.left / size.0 - 1.0, 1.0 - 2.0 * f.top / size.1], raylib.VEC4, 1)
+    let pixels = f.scale * raylib.Raylib.render_width().to_f32() / size.0
+    for r in spots.runs {
+        if r.picture is .Some(p) {
+            let t = s.pictures[p]
+            let long = std.num.max(t.width, t.height).to_f32()
+            raylib.Raylib.rl_active_texture(0)
+            raylib.Raylib.rl_enable_texture(t.id)
+            raylib.Raylib.rl_set_floats(s.shape, [t.width.to_f32() / long, t.height.to_f32() / long, pixels, 1.0], raylib.VEC4, 1)
+        } else { raylib.Raylib.rl_set_floats(s.shape, [1.0, 1.0, pixels, 0.0], raylib.VEC4, 1) }
+        let first = (r.first * raylib.SPOT_BYTES).to_i32()
+        let stride = raylib.SPOT_BYTES.to_i32()
+        raylib.Raylib.rl_attribute(0, 2, raylib.FLOAT, false, stride, first)
+        raylib.Raylib.rl_attribute(1, 1, raylib.FLOAT, false, stride, first + 8)
+        raylib.Raylib.rl_attribute(2, 1, raylib.FLOAT, false, stride, first + 12)
+        raylib.Raylib.rl_attribute(3, 4, raylib.UNSIGNED_BYTE, true, stride, first + 16)
+        raylib.Raylib.rl_draw_instanced(0, 6, r.count.to_i32())
+    }
+    raylib.Raylib.rl_disable_texture()
+    raylib.Raylib.rl_disable_buffer()
+    raylib.Raylib.rl_disable_array()
+    raylib.Raylib.rl_disable_shader()
+}
+
+/// As C has it. A text with a zero in it is none at all.
+fn c_text(t: str) -> std.ffi.CStr needs { std.mem.Arena } { std.ffi.CStr.from_str(t) catch { _ => c"" } }
+
+/// Save what the window shows as a PNG.
+fn save(path: str) -> bool needs { raylib.Raylib } {
+    let i = raylib.Raylib.screen_image()
+    let saved = provide { std.mem.Arena } { raylib.Raylib.export_image(i, c_text(path)) }
+    raylib.Raylib.unload_image(i)
+    saved
+}
+
+fn text(t: str, x: f32, y: f32, size: i32, c: raylib.Color) needs { raylib.Raylib } { provide { std.mem.Arena } { raylib.Raylib.draw_text(c_text(t), x.to_i32(), y.to_i32(), size, c) } }
+
+fn wide(t: str, size: i32) -> f32 needs { raylib.Raylib } { provide { std.mem.Arena } { raylib.Raylib.measure_text(c_text(t), size) }.to_f32() }
+
+/// Small writing for whoever makes the game.
+const SMALL: i32 = 10
+const LINE: f32 = 14.0
+
+/// Lines of text from `top`, on a dark ground. Gives where they end.
+fn lines(all: Vec<str>, top: f32, width: f32, size: i32, c: raylib.Color) -> f32 needs { raylib.Raylib } {
+    let broken: Vec<str> = []
+    for l in all { wrap(l, width - 32.0, size, mut broken) }
+    if broken.is_empty() { return top }
+    let line = LINE * size.to_f32() / SMALL.to_f32()
+    let height = line * broken.len().to_f32() + 8.0
+    raylib.Raylib.draw_rectangle(raylib.Rectangle { x: 8.0, y: top, width: std.f32.max(width - 16.0, 0.0), height }, raylib.Color { r: 0, g: 0, b: 0, a: 220 })
+    for i in 0..broken.len() { text(broken[i], 16.0, top + 6.0 + line * i.to_f32(), size, c) }
+    top + height + 8.0
+}
+
+/// Put `l` in `out`, in pieces that fit `width`.
+fn wrap(l: str, width: f32, size: i32, mut out: Vec<str>) needs { raylib.Raylib } {
+    let now = ""
+    for w in std.text.split(l, " ") {
+        let next = if now == "" { w.clone() } else { "$now $w" }
+        if now != "" && wide(next, size) > width {
+            out.push(move now)
+            now = "  $w"
+        } else { now = move next }
+    }
+    out.push(move now)
+}

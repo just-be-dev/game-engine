@@ -52,92 +52,83 @@ pub struct Look {
     pub picture: str = ""
 }
 
-/// Why there is no window.
-pub struct NoWindow { pub why: str }
-
 /// Play in a window until it's closed, or `turn` gives false. `turn` is called before the ticks of a frame.
 ///
 /// The script is watched as in `engine.play`: what is saved is in the next frame.
-pub fn play(mut g: engine.Game, path: str, move files: watch.Files, look: Look, turn: |mut engine.Game, Now| -> bool) needs { std.sys.Fs, std.sys.Clock, std.tasks.Tasks, rt.Code, ui.WindowHost } fails { NoWindow } {
-    let size = (std.f32.max(look.world.0 * 2.0, 320.0), std.f32.max(look.world.1 * 2.0, 240.0))
-    let sh = ui.Window.open(size.0, size.1, look.title, ui.tokens.Theme.Dark, ui.SurfaceMode.Standard { min_w_pt: 320.0, min_h_pt: 240.0 })
-    if !sh.is_open() { fail NoWindow { why: "no window can be opened here" } }
+pub fn play(mut g: engine.Game, path: str, move files: watch.Files, look: Look, turn: |mut engine.Game, Now| -> bool) needs { std.sys.Fs, std.sys.Clock, std.tasks.Tasks, rt.Code, raylib.Raylib } fails { NoWindow } {
+    let screen = Screen.open((std.f32.max(look.world.0 * 2.0, 320.0), std.f32.max(look.world.1 * 2.0, 240.0)), look.title, false)?
     let now = Now {}
+    let spots = Spots {}
     let start = std.perf.now_ns()
     let c = Count { since: start, last: start }
-    let events: buf<ui.engine.HostEvent> = std.buf.filled<ui.engine.HostEvent>(64, ui.engine.HostEvent { kind: 0u32, mods: 0u32, a: 0, b: 0, t_ns: 0u64 })
-    let bytes: Vec<u8> = []
-    let open = true
-    // The clock of the window, which can be another than ours once the computer has slept.
-    let steps = Steps { last: ui.WindowHost.now_ns() }
+    let steps = Steps { last: start }
     let saves = engine.Saves.new(move files)
     scope {
         let watcher = fork { saves.look(path) }
         loop {
-            paint(g, now.numbers, look.world, size, mut sh.core.fb, mut bytes)
-            let _ = sh.flush(bytes[..], ui.engine.FrameKind.Paint, true)
+            screen.paint(g, now.numbers, look.world, mut spots)
+            // This waits for the screen, unless the window can't be seen.
+            raylib.Raylib.swap()
             if c.frame(std.perf.now_ns(), g.took_ns) is .Some(x) { now.numbers = x }
-            // Wait for the screen, and for as many of its frames as it takes until something is due.
-            let ticks: u64 = 0
-            while ticks == 0 && open {
-                // A window that can't be seen gets no word from the screen. The game goes on by the clock.
-                let n = sh.poll(100, mut std.buf.slice_mut<ui.engine.HostEvent>(mut events, 0, 64))
-                let at: u64 = 0
-                for i in 0..n {
-                    let e = events.get(i)
-                    if e.kind == ui.engine.EV_QUIT { open = false }
-                    if e.kind == ui.engine.EV_TICK { at = e.t_ns }
-                    if e.kind == ui.engine.EV_RESIZE { size = (e.a.to_f32() / 16.0, e.b.to_f32() / 16.0) }
-                    now.keys.note(e)
-                }
-                let clock = ui.WindowHost.now_ns()
-                if at == 0 && clock > steps.last + 100_000_000 { at = clock }
-                if at != 0 { ticks = worth(steps.due(at), g.took_ns) }
+            let ticks = steps.due(std.perf.now_ns())
+            while ticks == 0 {
+                std.time.sleep(std.time.nanos(steps.wait()))
+                ticks = steps.due(std.perf.now_ns())
             }
-            if !open || !turn(mut g, now) { break }
+            now.keys.look()
+            if raylib.Raylib.window_should_close() || !turn(mut g, now) { break }
             now.keys.settle()
             g.take(saves)
-            for _ in 0..ticks { g.tick() }
+            for _ in 0..worth(ticks, g.took_ns) { g.tick() }
         }
         saves.stop()
         let _ = std.tasks.Task.join(move watcher)
     }
     engine.Saves.release(move saves)
-    if look.picture != "" { let _ = sh.screenshot(look.picture) }
-    sh.close()
+    if look.picture != "" {
+        // What was swapped away is no longer there to look at.
+        screen.paint(g, now.numbers, look.world, mut spots)
+        let _ = save(look.picture)
+    }
+    screen.close()
 }
 
-/// How long it takes to draw a frame, the work of the graphics card included, in thousandths of a millisecond. There's none
-/// without a graphics card. Nothing is shown.
-pub fn time_drawing(g: engine.Game, world: (f32, f32)) -> Option<u64> needs { ui.WindowHost, std.sys.Clock } {
-    let size = (world.0 * 2.0, world.1 * 2.0)
-    let sh = ui.Window.open(size.0, size.1, "", ui.tokens.Theme.Dark, ui.SurfaceMode.Headless { scale: ui.BackingScale.Retina2x })
-    if !sh.is_open() { return .None }
-    let bytes: Vec<u8> = []
+/// How long it takes to draw a frame, in thousandths of a millisecond, with the graphics card done with all of it. Nothing is shown.
+pub fn time_drawing(g: engine.Game, world: (f32, f32)) -> Option<u64> needs { raylib.Raylib, std.sys.Clock } {
+    let screen = Screen.open((world.0 * 2.0, world.1 * 2.0), "", true) catch { _ => return .None }
+    let spots = Spots {}
     let took: Vec<u64> = []
     for _ in 0..101 {
         let before = std.perf.now_ns()
-        paint(g, Numbers {}, world, size, mut sh.core.fb, mut bytes)
-        let _ = sh.flush_offscreen(bytes[..], ui.engine.FrameKind.Paint, true)
-        while ui.WindowHost.gpu_fence(sh.host_handle(), 0) != 0 { std.time.sleep(std.time.nanos(50_000)) }
+        screen.paint(g, Numbers {}, world, mut spots)
+        // To read a pixel it has to be through with everything.
+        raylib.Raylib.free(raylib.Raylib.rl_read_pixels(1, 1))
         took.push(std.perf.now_ns() - before)
+        raylib.Raylib.swap()
     }
-    sh.close()
+    screen.close()
     .Some(middle(mut took) / 1000)
 }
 
-/// Put the game as it is now in `fb`, with the text in `bytes`.
-fn paint(g: engine.Game, n: Numbers, world: (f32, f32), size: (f32, f32), mut fb: ui.engine.FrameBuffers, mut bytes: Vec<u8>) {
-    fb.clear()
-    bytes.clear()
+const NIGHT: raylib.Color = raylib.Color { r: 10, g: 10, b: 14, a: 255 }
+const GROUND: raylib.Color = raylib.Color { r: 24, g: 25, b: 32, a: 255 }
+const PLAIN: raylib.Color = raylib.Color { r: 200, g: 200, b: 210, a: 255 }
+const WRONG: raylib.Color = raylib.Color { r: 255, g: 140, b: 130, a: 255 }
+
+/// Draw the game as it is now.
+fn Screen.paint(mut s: Screen, g: engine.Game, n: Numbers, world: (f32, f32), mut spots: Spots) needs { raylib.Raylib } {
+    let size = room()
     let f = fit(world, size)
-    fb.quads.push(box(0.0, 0.0, size.0, size.1, 0.0, halves(0.004, 0.004, 0.006, 1.0)))
-    fb.quads.push(box(f.left, f.top, world.0 * f.scale, world.1 * f.scale, 0.0, halves(0.01, 0.011, 0.016, 1.0)))
-    dots(g.world, f, mut fb.quads)
-    let y = words([told(g, n)], 8.0, size.0, (200u8, 200u8, 210u8), mut fb, mut bytes)
+    raylib.Raylib.begin_drawing()
+    raylib.Raylib.clear(NIGHT)
+    raylib.Raylib.draw_rectangle(raylib.Rectangle { x: f.left, y: f.top, width: world.0 * f.scale, height: world.1 * f.scale }, GROUND)
+    spots.fill(g.world, [])
+    s.draw(spots, f, size)
+    let y = lines([told(g, n)], 8.0, size.0, SMALL, PLAIN)
     let wrong: Vec<str> = []
     for t in g.trouble() { for line in std.text.split(t.clone(), "\n") { wrong.push(line.clone()) } }
-    let _ = words(wrong, y, size.0, (255u8, 140u8, 130u8), mut fb, mut bytes)
+    let _ = lines(wrong, y, size.0, SMALL, WRONG)
+    raylib.Raylib.end_drawing()
 }
 
 fn told(g: engine.Game, n: Numbers) -> str {

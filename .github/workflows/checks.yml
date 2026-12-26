@@ -2,7 +2,7 @@ name: Checks
 on:
   pull_request:
   push:
-    branches: [main]
+    branches: [main, window]
   workflow_dispatch:
 
 permissions:
@@ -44,22 +44,31 @@ jobs:
           mkdir -p "$home"
           tar -xzf "$archive" -C "$home"
           echo "$home" >> "$GITHUB_PATH"
+      # GLFW compiles against these, and the window goes on a screen that nobody sees.
+      - name: Install the headers of X11, and Xvfb
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev xvfb libgl1-mesa-dri
+          Xvfb :9 -screen 0 1400x1000x24 &
+          echo "DISPLAY=:9" >> "$GITHUB_ENV"
       - run: blood pkg fetch
-      - run: blood check engine window demo
+      - run: blood check engine raylib window demo
       - run: blood test engine window
       - run: mkdir -p out && blood build demo.main -o out/demo
       - run: out/demo --time demo/rules.telos
-      # Linux has none of the libraries that a window needs there.
       - name: Play in a window for ten seconds, and change a rule
-        if: runner.os == 'macOS'
         run: |
           cp demo/rules.telos out/live.telos
-          (sleep 5 && sed -i '' 's/green: healthy, blue: healthy/green: healthy, blue: 0.1/' out/live.telos) &
+          (sleep 5 && sed -i.bak 's/green: healthy, blue: healthy/green: healthy, blue: 0.1/' out/live.telos) &
           out/demo --picture out/window.png out/live.telos 100000 10 2>&1 | tee out/log
           grep -q 'new rules' out/log
           test -s out/window.png
       - uses: actions/upload-artifact@v4
-        if: runner.os == 'macOS'
         with:
-          name: window
+          name: window on ${{ matrix.os }}
           path: out/window.png
+      - if: runner.os == 'macOS'
+        run: |
+          sips -Z 1000 -s format jpeg out/window.png --out out/w.jpg
+          echo PICTURE; base64 -b 200 -i out/w.jpg; echo ERUTCIP

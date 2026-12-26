@@ -1,0 +1,21 @@
+/// raylib 6.2 from `vendor/`, compiled with the program that uses it (`README.md`).
+Package {
+    name: "raylib"
+    ffi: Ffi {
+        symbols: ["InitWindow", "CloseWindow", "WindowShouldClose", "IsWindowReady", "IsWindowFocused", "SetConfigFlags", "SetTraceLogLevel", "SetExitKey", "SetWindowMinSize", "GetScreenWidth", "GetScreenHeight", "GetRenderWidth", "GetRenderHeight", "SwapScreenBuffer", "PollInputEvents", "BeginDrawing", "EndDrawing", "ClearBackground", "DrawRectangleRec", "DrawText", "MeasureText", "LoadTexture", "UnloadTexture", "LoadImageFromScreen", "ExportImage", "UnloadImage", "MemFree", "GetImageColor", "IsKeyDown", "GetKeyPressed", "IsGamepadAvailable", "IsGamepadButtonDown", "GetGamepadAxisMovement", "InitAudioDevice", "CloseAudioDevice", "IsAudioDeviceReady", "LoadSound", "UnloadSound", "LoadSoundAlias", "UnloadSoundAlias", "IsSoundValid", "PlaySound", "IsSoundPlaying", "SetSoundVolume", "SetSoundPitch", "SetSoundPan", "rl*"]
+        common: Link {
+            include_dirs: ["vendor", "vendor/external/glfw/include"]
+            c_sources: ["vendor/rcore.c", "vendor/rshapes.c", "vendor/rtextures.c", "vendor/rtext.c", "vendor/raudio.c"]
+            c_flags: [
+                "-std=gnu99", "-O2", "-w", "-DPLATFORM_DESKTOP_GLFW", "-DGRAPHICS_API_OPENGL_33"
+                // The loop of the game decides when to swap and when to look for events.
+                "-DSUPPORT_CUSTOM_FRAME_CONTROL=1"
+                // What isn't used, some of it in files that `vendor/` doesn't have.
+                "-DSUPPORT_MODULE_RMODELS=0", "-DSUPPORT_GESTURES_SYSTEM=0", "-DSUPPORT_MOUSE_GESTURES=0", "-DSUPPORT_CAMERA_SYSTEM=0", "-DSUPPORT_AUTOMATION_EVENTS=0", "-DSUPPORT_CLIPBOARD_IMAGE=0", "-DSUPPORT_SCREEN_CAPTURE=0"
+                "-DSUPPORT_FILEFORMAT_GIF=0", "-DSUPPORT_FILEFORMAT_QOI=0", "-DSUPPORT_FILEFORMAT_DDS=0", "-DSUPPORT_FILEFORMAT_BMP=0", "-DSUPPORT_FILEFORMAT_XM=0", "-DSUPPORT_FILEFORMAT_MOD=0", "-DSUPPORT_FILEFORMAT_QOA=0"
+            ]
+        }
+        macos: Link { c_sources: ["glfw_mac.m"], c_flags: ["-DGL_SILENCE_DEPRECATION"], frameworks: ["Cocoa", "IOKit", "CoreVideo", "CoreFoundation", "OpenGL", "QuartzCore"] }
+        linux: Link { c_sources: ["vendor/rglfw.c"], c_flags: ["-D_GLFW_X11"], libs: ["m", "dl", "pthread"] }
+    }
+}

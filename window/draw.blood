@@ -1,4 +1,4 @@
-/// What a frame looks like: everything that has a `Position` as a dot, and the words on top.
+/// What a frame looks like: everything that has a `Position`, as a dot or a picture.
 namespace window
 
 /// The part of the world that is to be seen, and how much room there is for it.
@@ -11,76 +11,54 @@ fn fit(world: (f32, f32), room: (f32, f32)) -> Fit {
     Fit { scale, left: (room.0 - world.0 * scale) / 2.0, top: (room.1 - world.1 * scale) / 2.0 }
 }
 
-fn four(a: f32, b: f32, c: f32, d: f32) -> simd<f32, 4> { std.simd.f32x4.from_array([a, b, c, d]) }
+/// Everything of a frame, in the order in which it's drawn.
+struct Spots { all: Vec<raylib.Spot> = [], runs: Vec<Run> = [] }
 
-fn halves(a: f32, b: f32, c: f32, d: f32) -> simd<f16, 4> { std.simd.f16x4.from_array([a.to_f16(), b.to_f16(), c.to_f16(), d.to_f16()]) }
+/// So many spots after each other that look like picture `picture`, or are dots.
+@derive(Copy)
+struct Run { first: u64, count: u64 = 0, picture: Option<u64> }
 
-/// The amount of light for a color's `x` from 0 to 1.
+/// A color's `x` from 0 to 1.
 @inline(always)
-fn light(x: f64) -> f32 {
-    let c = std.f32.min(std.f32.max(x.to_f32(), 0.0), 1.0)
-    c * (c * (c * 0.305306 + 0.682171) + 0.012523)
-}
+fn byte(x: f64) -> u8 { (std.f32.min(std.f32.max(x.to_f32(), 0.0), 1.0) * 255.0 + 0.5).to_u8() }
 
-fn box(x: f32, y: f32, w: f32, h: f32, round: f32, fill: simd<f16, 4>) -> ui.engine.QuadInst {
-    let none = halves(0.0, 0.0, 0.0, 0.0)
-    ui.engine.QuadInst {
-        rect: four(x, y, w, h), clip: four(0.0, 0.0, 0.0, 0.0), kind: ui.engine.QUAD_RECT, flags: 0u32
-        radii: halves(round, round, round, round), border: none, fill, second_ink: none, shadow: none
-    }
-}
-
-/// The column of a component's field, if the group has it and it holds `Float`s.
+/// The numbers in a component's field, if the group has it and it holds `Float`s.
 fn floats(t: columns.Table, shape: str, field: str) -> Option<u64> {
     let .Some(i) = t.find(shape, field) else { return .None }
     if t.columns[i].kind is .Float { .Some(i) } else { .None }
 }
 
-/// A dot for everything with a `Position { x, y }`. `Dot { size, red, green, blue }` says how it looks, else it's small and white.
-fn dots(w: engine.World, f: Fit, mut out: Vec<ui.engine.QuadInst>) {
+/// A spot for everything with a `Position { x, y }`. It's a picture if one has the name of one of its components, in `pictures` with
+/// its own size, and a dot if not. `Dot { size, red, green, blue }` says how large it is and what color, and `Turn { angle }` turns it.
+fn Spots.fill(mut s: Spots, w: engine.World, pictures: Vec<(str, f32)>) {
+    s.all.clear()
+    s.runs.clear()
     for g in w.groups {
         let t = g.table
         let (.Some(x), .Some(y)) = (floats(t, "Position", "x"), floats(t, "Position", "y")) else { continue }
-        out.reserve(t.len)
+        if t.len == 0 { continue }
+        let picture = pictures.find_index({ p => g.components.contains(p.0) })
+        s.runs.push(Run { first: s.all.len(), count: t.len, picture })
+        let from = s.all.len()
+        s.all.reserve(t.len)
         let xs = t.columns[x].floats[..]
         let ys = t.columns[y].floats[..]
         match (floats(t, "Dot", "size"), floats(t, "Dot", "red"), floats(t, "Dot", "green"), floats(t, "Dot", "blue")) {
-            (.Some(s), .Some(r), .Some(n), .Some(b)) => {
-                let sizes = t.columns[s].floats[..]
+            (.Some(z), .Some(r), .Some(n), .Some(b)) => {
+                let sizes = t.columns[z].floats[..]
                 let reds = t.columns[r].floats[..]
                 let greens = t.columns[n].floats[..]
                 let blues = t.columns[b].floats[..]
-                for i in 0..t.len { out.push(dot(xs[i], ys[i], sizes[i], f, halves(light(reds[i]), light(greens[i]), light(blues[i]), 1.0))) }
+                for i in 0..t.len { s.all.push(raylib.Spot { x: xs[i].to_f32(), y: ys[i].to_f32(), size: sizes[i].to_f32(), angle: 0.0, red: byte(reds[i]), green: byte(greens[i]), blue: byte(blues[i]), clear: 255 }) }
             }
             _ => {
-                let white = halves(1.0, 1.0, 1.0, 1.0)
-                for i in 0..t.len { out.push(dot(xs[i], ys[i], 1.0, f, white)) }
+                let size: f32 = if picture is .Some(p) { pictures[p].1 } else { 1.0 }
+                for i in 0..t.len { s.all.push(raylib.Spot { x: xs[i].to_f32(), y: ys[i].to_f32(), size, angle: 0.0, red: 255, green: 255, blue: 255, clear: 255 }) }
             }
         }
+        if floats(t, "Turn", "angle") is .Some(a) {
+            let angles = t.columns[a].floats[..]
+            for i in 0..t.len { s.all[from + i].angle = angles[i].to_f32() }
+        }
     }
-}
-
-@inline(always)
-fn dot(x: f64, y: f64, size: f64, f: Fit, fill: simd<f16, 4>) -> ui.engine.QuadInst {
-    let d = size.to_f32() * f.scale
-    box(f.left + x.to_f32() * f.scale - d / 2.0, f.top + y.to_f32() * f.scale - d / 2.0, d, d, d / 2.0, fill)
-}
-
-const LINE: f32 = 18.0
-
-/// Lines of text from `top`, on a dark ground. Gives where they end.
-fn words(lines: Vec<str>, top: f32, width: f32, rgb: (u8, u8, u8), mut fb: ui.engine.FrameBuffers, mut bytes: Vec<u8>) -> f32 {
-    if lines.is_empty() { return top }
-    let height = LINE * lines.len().to_f32()
-    fb.quads.push(box(8.0, top, std.f32.max(width - 16.0, 0.0), height + 12.0, 6.0, halves(0.0, 0.0, 0.0, 0.92)))
-    for i in 0..lines.len() {
-        let from = bytes.len()
-        for b in std.bytes.of_str(lines[i]) { bytes.push(b) }
-        let at = ui.Rect.new(16.0, top + 6.0 + LINE * i.to_f32(), std.f32.max(width - 32.0, 0.0), LINE)
-        // It's cut off at the edge of the window, and not wrapped.
-        let run = ui.engine.text_run(at, ui.Rect.new(8.0, top, std.f32.max(width - 16.0, 0.0), height + 12.0), from.to_u32(), (bytes.len() - from).to_u32(), 12.0, ui.FACE_MONO, ui.engine.RUN_TRIM_CAP | ui.engine.RUN_ON_DARK, rgb.0, rgb.1, rgb.2, 255u8)
-        fb.runs.push(run)
-        fb.glyph_layers |= 1u8
-    }
-    top + height + 20.0
 }

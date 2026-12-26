@@ -24,51 +24,29 @@ fn game(rules: str) -> engine.Game fails { engine.Refused } {
     engine.Game.new(move s, [("steer_x", .Float(0.0))])?
 }
 
-fn event(kind: u32, a: i32, b: i32, mods: u32) -> ui.engine.HostEvent { ui.engine.HostEvent { kind, mods, a, b, t_ns: 1u64 } }
-
-fn pressed(key: i32) -> ui.engine.HostEvent { event(ui.engine.EV_KEY, key, 0, 0u32) }
-
-fn released(key: i32) -> ui.engine.HostEvent { event(ui.engine.EV_KEY_UP, key, 0, 0u32) }
-
-fn typed(c: i32) -> ui.engine.HostEvent { event(ui.engine.EV_TEXT, 0, c, 0u32) }
-
-test "a key is down until it's let go" {
-    let k = Keys {}
-    k.note(pressed(RIGHT))
+test "a key is down until it's let go, and a short press lasts for the ticks that follow" {
+    let k = Keys { fresh: ['W'], held: [RIGHT] }
+    assert k.down('W') && k.down(RIGHT) && !k.down(LEFT)
     k.settle()
-    assert k.down(RIGHT) && k.way(LEFT, RIGHT) == 1.0
-    k.note(pressed(LEFT))
-    assert k.way(LEFT, RIGHT) == 0.0
-    k.note(released(RIGHT))
-    k.settle()
-    assert !k.down(RIGHT) && k.way(LEFT, RIGHT) == -1.0
+    assert !k.down('W') && k.down(RIGHT)
 }
 
-test "a short press lasts for the ticks that follow" {
-    let k = Keys {}
-    k.note(typed('w'))
-    k.note(released('w'))
-    assert k.down('w')
-    k.settle()
-    assert !k.down('w')
+test "nobody is faster on a diagonal" {
+    assert Keys { held: [RIGHT] }.steer() == (1.0, 0.0)
+    assert Keys { held: [RIGHT, 'D'] }.steer() == (1.0, 0.0)
+    assert Keys { held: [LEFT, RIGHT, 'W'] }.steer() == (0.0, -1.0)
+    let (x, y) = Keys { held: ['A', 'S'] }.steer()
+    assert x < 0.0 && y > 0.0 && (x * x + y * y - 1.0).abs() < 0.0001
+    assert Keys { stick_x: 0.5 }.steer() == (0.5, 0.0)
 }
 
-test "a letter is the same key with Shift" {
-    let k = Keys {}
-    k.note(typed('W'))
-    assert k.down('w')
-    k.note(released('w'))
-    k.settle()
-    assert !k.down('w')
+test "a stick that nobody touches is still" {
+    assert past(0.1, -0.1) == (0.0, 0.0) && past(0.5, 0.0) == (0.5, 0.0)
 }
 
-test "nothing stays down when the window is left, and Command is for the system" {
-    let k = Keys {}
-    k.note(pressed(UP))
-    k.note(event(ui.engine.EV_BLUR, 0, 0, 0u32))
-    assert !k.down(UP)
-    k.note(event(ui.engine.EV_KEY, 'w', 0, COMMAND))
-    assert !k.down('w')
+test "go is a press, and not a key that is held" {
+    assert Keys { fresh: [SPACE] }.go() && Keys { pad_fresh: true }.go()
+    assert !Keys { held: [SPACE, ENTER], pad: true }.go()
 }
 
 /// How many ticks each of `frames` gets, `gap` apart, give or take `off`.
@@ -112,59 +90,52 @@ test "a frame has a dot for whoever has a place" {
         g.set("steer_x", .Float(1.0))
         g.tick()
         assert g.world.get(player, "Position", "x") is .Some(x) && x == columns.Value.Float(102.0)
-        let out: Vec<ui.engine.QuadInst> = []
-        dots(g.world, fit((400.0, 300.0), (800.0, 600.0)), mut out)
-        assert out.len() == 2
-        // In the middle of the dot is where it is, twice as large.
-        assert std.simd.f32x4.to_array(out[0].rect) == [19.0, 39.0, 2.0, 2.0]
-        assert std.simd.f32x4.to_array(out[1].rect) == [184.0, 80.0, 40.0, 40.0]
-    }
-}
-
-test "what is wrong is on the screen" {
-    provide { rt.Code.None } {
-        let g = game(RULES.replace("steer_x * s.speed", "steer_x / 0.0"))?
-        let _ = g.spawn("player", [.Float(100.0), .Float(50.0)])?
-        g.tick()
-        g.broken = "rules.telos:1:1: error\nsomething"
-        let fb = ui.engine.FrameBuffers.new()
-        let bytes: Vec<u8> = []
-        paint(g, Numbers {}, (400.0, 300.0), (800.0, 600.0), mut fb, mut bytes)
-        let text = std.text.from_utf8_lossy(bytes[..])
-        assert text.contains("1 things") && text.contains("the old rules go on: rules.telos:1:1") && text.contains("steer is paused: ")
-        assert fb.runs.len() >= 4
-    }
-}
-
-fn pixel(p: Vec<u8>, x: u64, y: u64) -> (u8, u8, u8) {
-    let i = (y * 400 + x) * 4
-    (p[i], p[i + 1], p[i + 2])
-}
-
-/// Where there's a graphics card, draw a frame without a window and look at it.
-test "the picture shows the dots" {
-    provide { rt.Code.None, ui.WindowHost } {
-        let sh = ui.Window.open(400.0, 300.0, "test", ui.tokens.Theme.Dark, ui.SurfaceMode.Headless { scale: ui.BackingScale.Scale1x })
-        if !sh.is_open() { return }
-        let g = game(RULES)?
-        let _ = g.spawn("player", [.Float(200.0), .Float(150.0)])?
-        let bytes: Vec<u8> = []
-        paint(g, Numbers {}, (400.0, 300.0), (400.0, 300.0), mut sh.core.fb, mut bytes)
-        let _ = sh.flush_offscreen(bytes[..], ui.engine.FrameKind.Paint, true)
-        let size = sh.pixel_size()
-        assert size.w == 400u32 && size.h == 300u32
-        let pixels: Vec<u8> = [0u8; 480000].to_vec()
-        assert sh.read_pixels(mut pixels[..]) == 480000
-        // Green in the middle of the dot, and nearly black beside it. Red and blue are 0 whichever comes first.
-        let on = pixel(pixels, 200, 150)
-        let off = pixel(pixels, 200, 170)
-        assert on.0 < 20u8 && on.1 > 240u8 && on.2 < 20u8
-        assert off.1 < 60u8
-        sh.close()
+        let s = Spots {}
+        s.fill(g.world, [("Steered", 12.0)])
+        assert s.all.len() == 2 && s.runs.len() == 2
+        assert s.all[0].x == 10.0 && s.all[0].y == 20.0 && s.all[0].size == 1.0 && s.runs[0].picture.is_none()
+        // The second has a picture, and is as large as its dot.
+        assert s.all[1].x == 102.0 && s.all[1].size == 20.0 && s.all[1].green == 255u8 && s.all[1].red == 0u8
+        assert s.runs[1].first == 1 && s.runs[1].count == 1 && s.runs[1].picture is .Some(p) && p == 0
     }
 }
 
 test "slow rules don't have to catch up" {
     assert worth(4, 0) == 4 && worth(4, 2_000_000) == 4 && worth(4, 5_000_000) == 3
     assert worth(4, 15_000_000) == 2 && worth(1, 40_000_000) == 1 && worth(0, 40_000_000) == 0
+}
+
+/// The colors on the screen at some places, and how many of them in a strip near the top aren't dark.
+fn seen(places: Vec<(i32, i32)>) -> (Vec<raylib.Color>, u64) needs { raylib.Raylib } {
+    let i = raylib.Raylib.screen_image()
+    let colors = [raylib.Raylib.image_color(i, p.0, p.1) for p in places]
+    let light: u64 = 0
+    for x in 10i32..200i32 { for y in 38i32..52i32 { if raylib.Raylib.image_color(i, x, y).r > 200 { light += 1 } } }
+    raylib.Raylib.unload_image(i)
+    (move colors, light)
+}
+
+/// Where a window can be opened, draw a frame that nobody sees and look at it.
+test "the picture shows the dots, and what is wrong" {
+    provide { rt.Code.None, raylib.Raylib } {
+        let screen = Screen.open((400.0, 300.0), "test", true) catch { _ => return }
+        let g = game(RULES)?
+        let _ = g.spawn("player", [.Float(200.0), .Float(150.0)])?
+        let spots = Spots {}
+        // Once for each buffer, and one more time.
+        for _ in 0..4 {
+            screen.paint(g, Numbers {}, (400.0, 300.0), mut spots)
+            raylib.Raylib.swap()
+        }
+        screen.paint(g, Numbers {}, (400.0, 300.0), mut spots)
+        let (at, before) = seen([(200, 150), (200, 180)])
+        g.broken = "it's wrong"
+        screen.paint(g, Numbers {}, (400.0, 300.0), mut spots)
+        let (_, after) = seen([])
+        screen.close()
+        // Green in the middle of the dot, and nearly black beside it.
+        assert at[0].r < 20 && at[0].g > 240 && at[0].b < 20
+        assert at[1].g < 60
+        assert before == 0 && after > 20
+    }
 }
