@@ -41,7 +41,7 @@ fn changed(changes: Vec<(str, str)>) -> str {
     text
 }
 
-fn script(text: str) -> columns.Script fails { bound.LoadError } { columns.Script.of_text("rules", text)? }
+fn script(text: str) -> Rules fails { bound.LoadError } { Rules.of_text("rules", text)? }
 
 fn game(text: str) -> Game fails { bound.LoadError, Refused } { Game.new(script(text)?, [("dt", .Float(0.5))])? }
 

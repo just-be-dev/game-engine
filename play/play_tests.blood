@@ -1,0 +1,61 @@
+namespace play
+
+const SWARM: str = "games/swarm/rules.telos"
+
+fn number(g: engine.Game, component: str, field: str) -> f64 {
+    for w in g.world.groups { if w.table.len > 0 && w.table.find(component, field) is .Some(c) { return match w.table.columns[c].get(0) { .Float(x) => x, .Int(n) => n.to_f64(), .Bool(b) => if b { 1.0 } else { 0.0 } } } }
+    -1.0
+}
+
+fn count(g: engine.Game, component: str) -> u64 {
+    let n: u64 = 0
+    for w in g.world.groups { if w.components.contains(component) { n += w.table.len } }
+    n
+}
+
+/// Tick until the round is over, or so many times.
+fn go_on(mut g: engine.Game, most: u64) -> u64 needs { rt.Code, std.tasks.Tasks } {
+    for i in 0..most {
+        g.tick()
+        if number(g, "Round", "playing") == 0.0 { return i }
+    }
+    most
+}
+
+test "swarm: a round starts, the swarm grows and gets you, and another one starts afresh" {
+    provide { std.sys.SystemFs, std.tasks.PoolTasks, rt.Code.None } {
+        let g = open(SWARM, mut watch.Files.new())?
+        assert g.take_notes() == []
+        g.tick()
+        assert g.world.len() == 1 && g.say()[1].1.starts_with("SWARM\n")
+        steer(mut g, 0.0, 0.0, true)
+        g.tick()
+        assert g.take_sounds()[0].sound == "start" && g.say()[1].1 == ""
+        steer(mut g, 0.0, 0.0, false)
+        let _ = go_on(mut g, 200)
+        let few = count(g, "Chaser")
+        assert few >= 3
+        // Standing still ends soon enough.
+        assert go_on(mut g, 60 * 20) < 60 * 20
+        assert g.take_sounds().any({ s => s.sound == "caught" }) && count(g, "Age") == 8
+        assert g.say()[1].1.ends_with("seconds, your best\nPress space to go again.")
+        steer(mut g, 1.0, 0.0, true)
+        g.tick()
+        assert count(g, "Chaser") <= 1 && number(g, "Round", "time") == 0.0 && number(g, "Round", "best") > 3.0
+        assert g.trouble() == []
+    }
+}
+
+test "swarm: everything in it runs over the columns, and nothing goes wrong in a crowd" {
+    provide { std.sys.SystemFs, std.tasks.PoolTasks, rt.Code.None } {
+        let g = open(SWARM, mut watch.Files.new())?
+        g.tick()
+        for i in 0..2000 { let _ = g.spawn("chaser", [.Float((i % 50).to_f64() * 8.0), .Float((i / 50).to_f64() * 7.5), .Float(60.0)])? }
+        for i in 0..120 {
+            steer(mut g, 0.7, -0.7, i % 7 == 0)
+            g.tick()
+        }
+        // What is slow says so.
+        assert g.trouble() == [] && g.take_notes().all({ n => n.contains("some touch more than ") })
+    }
+}

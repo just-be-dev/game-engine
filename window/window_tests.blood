@@ -20,7 +20,7 @@ pub fn steer(p: Position, s: Steered, steer_x: Float) -> Position {
 "
 
 fn game(rules: str) -> engine.Game fails { engine.Refused } {
-    let s = columns.Script.of_text("rules.telos", rules) catch { e => fail engine.Refused { why: e.message() } }
+    let s = engine.Rules.of_text("rules.telos", rules) catch { e => fail engine.Refused { why: e.message() } }
     engine.Game.new(move s, [("steer_x", .Float(0.0))])?
 }
 
@@ -140,19 +140,20 @@ test "the picture shows the dots, turned pictures and what is wrong" {
         let g = game(RULES)?
         let _ = g.spawn("player", [.Float(200.0), .Float(150.0)])?
         let f = Frame {}
+        let look = Look { title: "", world: (400.0, 300.0), numbers: true }
         // More than are on their way at once.
         for _ in 0..5 {
-            f.paint(g, Numbers {}, (400.0, 300.0), shelf)
+            f.paint(mut g, Numbers {}, look, shelf)
             assert f.show(true)
         }
         // Green in the middle of the dot and at its edge, and nearly black beside it.
         assert sdl.Host.pixel(200, 150) == 0x00FF00 && sdl.Host.pixel(208, 150) == 0x00FF00
         assert sdl.Host.pixel(200, 162) == 0x181920 && sdl.Host.pixel(208, 158) == 0x181920
         g.broken = "it's wrong"
-        let before = bright(36, 50)
-        f.paint(g, Numbers {}, (400.0, 300.0), shelf)
+        let before = bright(50, 62)
+        f.paint(mut g, Numbers {}, look, shelf)
         assert f.show(true)
-        let after = bright(36, 50)
+        let after = bright(50, 62)
         // An L of letters: a picture that is turned a quarter to the right.
         f.spots.clear()
         f.runs.clear()

@@ -58,9 +58,9 @@ jobs:
           key: sdl-${{ matrix.os }}-${{ hashFiles('sdl/build.sh', 'sdl/config/*', '.gitmodules') }}
       - run: sdl/build.sh
       - run: blood pkg fetch
-      - run: blood check engine sdl window demo
-      - run: blood test engine window
-      - run: mkdir -p out && blood build demo.main -o out/demo
+      - run: blood check engine sdl window demo play
+      - run: blood test engine window play
+      - run: mkdir -p out && blood build demo.main -o out/demo && blood build play.main -o out/play
       - run: out/demo --time demo/rules.telos
       - name: Play in a window for ten seconds, and change a rule
         run: |
@@ -69,11 +69,22 @@ jobs:
           out/demo --picture out/window.png out/live.telos 100000 10 2>&1 | tee out/log
           grep -q 'new rules' out/log
           test -s out/window.png
+      - name: Play the game for ten seconds, and change a rule
+        run: |
+          cp -R games/swarm out/swarm
+          (sleep 5 && sed -i.bak 's/speed: 130.0/speed: 200.0/' out/swarm/rules.telos) &
+          out/play --numbers --picture out/swarm.png out/swarm 10 2>&1 | tee out/log
+          grep -q 'new rules' out/log
+          ! grep -qE "can't be|paused|slow" out/log
+          test -s out/swarm.png
       - uses: actions/upload-artifact@v4
         with:
           name: window on ${{ matrix.os }}
-          path: out/window.png
+          path: |
+            out/window.png
+            out/swarm.png
       - if: runner.os == 'macOS'
         run: |
-          sips -Z 1000 -s format jpeg out/window.png --out out/w.jpg
-          echo PICTURE; base64 -b 200 -i out/w.jpg; echo ERUTCIP
+          (sleep 3; for i in 1 2 3; do osascript -e 'tell application "System Events" to key code 49'; sleep 1; done; for i in 1 2 3; do for k in 124 125 123 126; do osascript -e "tell application \"System Events\" to key down $k" -e 'delay 0.4' -e "tell application \"System Events\" to key up $k"; done; done) &
+          out/play --numbers --picture out/keys.png games/swarm 12
+          for f in window swarm keys; do sips -Z 700 -s format jpeg out/$f.png --out out/$f.jpg > /dev/null; echo "PICTURE $f"; base64 -b 200 -i out/$f.jpg; echo ERUTCIP; done

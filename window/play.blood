@@ -53,6 +53,8 @@ pub struct Look {
     pub world: (f32, f32)
     /// Save the last frame here, as a PNG.
     pub picture: str = ""
+    /// Show how fast it goes.
+    pub numbers: bool = false
 }
 
 /// Why there is no window.
@@ -62,6 +64,8 @@ pub struct NoWindow { pub why: str }
 struct Shelf {
     folder: str
     letters: i32 = -1
+    /// By name, -1 for one that isn't there.
+    sounds: Vec<(str, i32)> = []
     /// By component. Those without a picture are here as well, until the script changes.
     art: Vec<Art> = []
     version: u64 = 0
@@ -95,6 +99,7 @@ fn Shelf.look(mut s: Shelf, mut g: engine.Game) needs { sdl.Host, std.sys.Fs } {
     if s.version != g.version {
         s.version = g.version
         s.art.retain({ a => a.picture >= 0 })
+        s.sounds.retain({ x => x.1 >= 0 })
     }
     for i in 0..g.world.groups.len() { for c in g.world.groups[i].components.clone() {
         if s.art.any({ a => a.component == c }) { continue }
@@ -108,6 +113,28 @@ fn Shelf.look(mut s: Shelf, mut g: engine.Game) needs { sdl.Host, std.sys.Fs } {
         }
         s.art.push(move art)
     } }
+}
+
+/// The same sound on top of itself is only louder, so no more than this many start in one frame.
+const AT_ONCE: u64 = 3
+
+/// Play what the game wants to be heard. `Sound.Pop` is in `sounds/pop.wav`.
+fn Shelf.play(mut s: Shelf, mut g: engine.Game) needs { sdl.Host } {
+    let heard = g.take_sounds()
+    for i in 0..heard.len() {
+        let h = heard[i]
+        let before: u64 = 0
+        for j in 0..i { if heard[j].sound == h.sound { before += 1 } }
+        if before == AT_ONCE { continue }
+        let known = s.sounds.find_index({ x => x.0 == h.sound }) ?? {
+            let path = "${s.folder}/sounds/${h.sound}.wav"
+            let n = provide { std.mem.Arena } { sdl.Host.sound(c_text(path)) }
+            if n < 0 { g.note("$path can't be played: ${why_not()}") }
+            s.sounds.push((h.sound.clone(), n))
+            s.sounds.len() - 1
+        }
+        sdl.Host.play(s.sounds[known].1, h.volume.to_f32(), h.pitch.to_f32())
+    }
 }
 
 /// Play in a window until it's closed, or `turn` gives false. `turn` is called before the ticks of a frame.
@@ -128,7 +155,7 @@ pub fn play(mut g: engine.Game, path: str, move files: watch.Files, look: Look, 
         loop {
             let before = std.perf.now_ns()
             shelf.look(mut g)
-            frame.paint(g, now.numbers, look.world, shelf)
+            frame.paint(mut g, now.numbers, look, shelf)
             let drawing = std.perf.now_ns() - before
             // This waits for the screen, unless the window can't be seen.
             let _ = frame.show(false)
@@ -146,27 +173,29 @@ pub fn play(mut g: engine.Game, path: str, move files: watch.Files, look: Look, 
                 g.tick()
                 ticking += g.took_ns
             }
+            shelf.play(mut g)
         }
         saves.stop()
         let _ = std.tasks.Task.join(move watcher)
     }
     engine.Saves.release(move saves)
     if look.picture != "" {
-        frame.paint(g, now.numbers, look.world, shelf)
+        frame.paint(mut g, now.numbers, look, shelf)
         let _ = frame.show(true) && provide { std.mem.Arena } { sdl.Host.save(c_text(look.picture)) }
     }
     sdl.Host.close()
 }
 
 /// How long it takes to draw a frame, in thousandths of a millisecond, with the graphics card done with all of it. Nothing is shown.
-pub fn time_drawing(g: engine.Game, world: (f32, f32)) -> Option<u64> needs { sdl.Host, std.sys.Clock } {
+pub fn time_drawing(mut g: engine.Game, world: (f32, f32)) -> Option<u64> needs { sdl.Host, std.sys.Clock } {
     let _ = open((world.0 * 4.0, world.1 * 4.0), "", false) catch { _ => return .None }
     let shelf = Shelf { folder: "", letters: sdl.Host.letters() }
     let frame = Frame {}
+    let look = Look { title: "", world, numbers: true }
     let took: Vec<u64> = []
     for _ in 0..101 {
         let before = std.perf.now_ns()
-        frame.paint(g, Numbers {}, world, shelf)
+        frame.paint(mut g, Numbers {}, look, shelf)
         let _ = frame.show(true)
         took.push(std.perf.now_ns() - before)
     }
@@ -179,16 +208,24 @@ const PLAIN: Color = Color { red: 200, green: 200, blue: 210 }
 const WRONG: Color = Color { red: 255, green: 140, blue: 130 }
 
 /// Put the game as it is now in the frame.
-fn Frame.paint(mut f: Frame, g: engine.Game, n: Numbers, world: (f32, f32), s: Shelf) needs { sdl.Host } {
+fn Frame.paint(mut f: Frame, mut g: engine.Game, n: Numbers, look: Look, s: Shelf) needs { sdl.Host } {
     f.spots.clear()
     f.runs.clear()
     let (width, height, density) = room()
-    let at = fit(world, (width, height))
-    f.box(at.left, at.top, world.0 * at.scale, world.1 * at.scale, GROUND)
+    let at = fit(look.world, (width, height))
+    f.box(at.left, at.top, look.world.0 * at.scale, look.world.1 * at.scale, GROUND)
     f.things(g.world, s.art, at)
     // Letters are 8 pixels high, times a whole number to be sharp.
     let size: f32 = if density >= 2.0 { 12.0 } else { 8.0 }
-    let y = f.lines([told(g, n)], 8.0, width, size, PLAIN, s.letters)
+    let y: f32 = 8.0
+    for (name, text) in g.say() {
+        if name == "title" { f.middle(text, width, height, 32.0, s.letters) } else {
+            f.text(text, 16.0, y + 8.0, 16.0, PLAIN, s.letters)
+            y += 24.0
+        }
+    }
+    y += 8.0
+    if look.numbers { y = f.lines([told(g, n)], y, width, size, PLAIN, s.letters) }
     let wrong: Vec<str> = []
     for t in g.trouble() { for line in std.text.split(t.clone(), "\n") { wrong.push(line.clone()) } }
     let _ = f.lines(wrong, y, width, size, WRONG, s.letters)

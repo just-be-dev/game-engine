@@ -2,14 +2,14 @@
 namespace engine
 
 /// A script that was saved, checked: ready, or why it isn't.
-enum Saved { Ready(columns.Script), Broken(str) }
+enum Saved { Ready(Rules), Broken(str) }
 
 pub const FRAME_NS: u64 = 16_666_667
 
 /// Start the game in the file `path`. `files` gets what was read, for `play`.
 pub fn Game.open(path: str, move inputs: Vec<(str, columns.Value)>, mut files: watch.Files) -> Game needs { std.sys.Fs } fails { Refused } {
-    let s = columns.Script.open(path, mut files) catch { e => fail Refused { why: e.message() } }
-    Game.new(move s, move inputs)?
+    let r = Rules.open(path, mut files) catch { e => fail Refused { why: e.message() } }
+    Game.new(move r, move inputs)?
 }
 
 /// Tick 60 times a second until `frame`, which is called after each tick, gives false.
@@ -55,7 +55,7 @@ pub fn Saves.look(s: Saves, path: str) needs { std.sys.Fs, std.sys.Clock } {
     while !s.over.load(.Acquire) {
         if files.changed() {
             files = watch.Files.new()
-            let x: Saved = match move (try columns.Script.open(path, mut files)) { .Ok(s) => .Ready(move s), .Err(e) => .Broken(e.message()) }
+            let x: Saved = match move (try Rules.open(path, mut files)) { .Ok(s) => .Ready(move s), .Err(e) => .Broken(e.message()) }
             // Fails only once the game is over.
             let _ = s.ready.send(move x)
         }

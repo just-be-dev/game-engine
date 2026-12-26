@@ -11,6 +11,7 @@ struct Broke { why: str }
 struct Wanted {
     gone: Vec<Entity> = []
     make: Vec<Order> = []
+    heard: Vec<Heard> = []
 }
 
 /// `count` things that function `f` makes, with the arguments for each.
@@ -19,33 +20,75 @@ struct Order { f: u64, count: u64 = 0, arguments: Vec<columns.Value> = [] }
 fn Game.run(mut g: Game, i: u64) needs { rt.Code, std.tasks.Tasks } {
     let arguments: Vec<columns.Value> = []
     for name in g.systems[i].inputs { for x in g.inputs { if x.0 == name { arguments.push(x.1) } } }
-    let ran = try { if g.systems[i].others.is_empty() { g.run_each(i, arguments)? } else { g.run_touching(i, arguments)? } }
+    let the = g.the_one(g.systems[i].the) catch { Broke { why } => {
+        g.pause(i, why)
+        return
+    } }
+    // Without it there's nothing to do.
+    if the.is_none() && g.systems[i].the.is_some() { return }
+    let the = move the ?? []
+    let ran = try { if g.systems[i].others.is_empty() { g.run_each(i, the, arguments)? } else { g.run_touching(i, the, arguments)? } }
     if ran is .Err(Broke { why }) {
-        g.systems[i].paused = why.clone()
-        g.notes.push("${g.systems[i].name} is paused, and nothing it did in this tick counts: $why")
+        g.pause(i, why)
         return
     }
     let f = g.systems[i].function
     if g.script.functions[f].gives.any({ c => c == "Position" || c == "Body" }) { g.circles = .None }
 }
 
+fn Game.pause(mut g: Game, i: u64, why: str) {
+    g.systems[i].paused = why.clone()
+    g.notes.push("${g.systems[i].name} is paused, and nothing it did in this tick counts: $why")
+}
+
+/// The columns, a row each, that the one thing with these components has for a function. `.None` if there's no such thing.
+fn Game.the_one(g: Game, the: Option<The>) -> Option<Vec<(columns.Column, columns.Value)>> fails { Broke } {
+    let .Some(The { shape, of }) = the else { return .None }
+    let .Some((j, row)) = g.world.only([x.1.clone() for x in of])? else { return .None }
+    let out: Vec<(columns.Column, columns.Value)> = []
+    let t = g.world.groups[j].table
+    for x in of { for c in t.columns { if c.shape == x.1 { out.push((columns.Column { shape: shape.clone(), field: "${x.0}.${c.field}", kind: c.kind, floats: [], ints: [] }, c.get(row))) } } }
+    .Some(move out)
+}
+
+/// The group and the row of the one thing with all of these components.
+fn World.only(w: World, components: Vec<str>) -> Option<(u64, u64)> fails { Broke } {
+    let found: Option<(u64, u64)> = .None
+    let n: u64 = 0
+    for j in 0..w.groups.len() { if w.groups[j].table.len > 0 && components.all({ c => w.groups[j].components.contains(c) }) {
+        found = .Some((j, 0))
+        n += w.groups[j].table.len
+    } }
+    if n > 1 { fail Broke { why: "it takes the one thing with ${std.text.join(components, " and ")}, and there are $n" } }
+    found
+}
+
+/// Run function `f` on `t`, beside what the one thing has.
+fn compute(mut s: columns.Script, f: u64, mut t: columns.Table, the: Vec<(columns.Column, columns.Value)>, arguments: Vec<columns.Value>) -> columns.Written needs { rt.Code } fails { Broke } {
+    let own = t.columns.len()
+    for x in the { t.columns.push(columns.Column.filled(x.0.shape, x.0.field, x.1, t.len)) }
+    let ran = try s.compute(f, mut t, arguments)
+    t.columns.truncate(own)
+    match move ran { .Ok(w) => move w, .Err(e) => fail Broke { why: e.why.clone() } }
+}
+
 /// For every group that has the components.
-fn Game.run_each(mut g: Game, i: u64, arguments: Vec<columns.Value>) needs { rt.Code } fails { Broke } {
+fn Game.run_each(mut g: Game, i: u64, the: Vec<(columns.Column, columns.Value)>, arguments: Vec<columns.Value>) needs { rt.Code } fails { Broke } {
     let f = g.systems[i].function
     let wanted = Wanted {}
     if g.systems[i].once {
         let one = columns.Table { len: 1 }
-        let w = g.script.compute(f, mut one, arguments) catch { e => fail Broke { why: e.why.clone() } }
+        let w = compute(mut g.script, f, mut one, the, arguments)?
         g.want(w.asked, [], mut wanted)?
         let made = g.made(wanted)?
-        g.grant(wanted.gone, made)
+        g.grant(wanted, made)
         return
     }
     let done: Vec<(u64, columns.Written)> = []
     for j in 0..g.world.groups.len() {
         let has = g.systems[i].needs.all({ c => g.world.groups[j].components.contains(c) })
         if !has { continue }
-        let w = g.script.compute(f, mut g.world.groups[j].table, arguments) catch { e => fail Broke { why: e.why.clone() } }
+        let w = compute(mut g.script, f, mut g.world.groups[j].table, the, arguments)?
         let who = [g.world.groups[j].entities[r.row] for r in w.asked.requests]
         g.want(w.asked, who, mut wanted)?
         done.push((j, move w))
@@ -55,7 +98,7 @@ fn Game.run_each(mut g: Game, i: u64, arguments: Vec<columns.Value>) needs { rt.
         let (j, w) = move x
         g.world.groups[j].table.keep(move w)
     }
-    g.grant(wanted.gone, made)
+    g.grant(wanted, made)
 }
 
 /// Add what `asked` comes to. `who` has the thing behind each request, none for a system that runs once.
@@ -72,9 +115,17 @@ fn Game.want(g: Game, asked: columns.Asked, who: Vec<Entity>, mut wanted: Wanted
                 wanted.make[k].count += 1
                 asked.give(asked.requests[n], mut wanted.make[k].arguments)
             }
+            .Play { sound, volume, pitch } => {
+                if wanted.heard.len() == MOST_HEARD { continue }
+                let given = asked.arguments(asked.requests[n])
+                wanted.heard.push(Heard { sound: sound.clone(), volume: number(given, volume), pitch: number(given, pitch) })
+            }
         }
     }
 }
+
+/// The argument at `at`, or 1 where there is none.
+fn number(given: Vec<columns.Value>, at: Option<u64>) -> f64 { if at is .Some(i) && given[i] is .Float(x) { x } else { 1.0 } }
 
 /// Make what is wanted, in no world yet.
 fn Game.made(mut g: Game, wanted: Wanted) -> Vec<(u64, columns.Table)> needs { rt.Code } fails { Broke } {
@@ -84,7 +135,9 @@ fn Game.made(mut g: Game, wanted: Wanted) -> Vec<(u64, columns.Table)> needs { r
 }
 
 /// Take out who goes, then put in what was made, so that a slot that is free now is used again.
-fn Game.grant(mut g: Game, gone: Vec<Entity>, made: Vec<(u64, columns.Table)>) {
+fn Game.grant(mut g: Game, wanted: Wanted, made: Vec<(u64, columns.Table)>) {
+    for h in wanted.heard { if g.heard.len() < MOST_HEARD { g.heard.push(h.clone()) } }
+    let gone = wanted.gone
     if gone.is_empty() && made.is_empty() { return }
     // Someone may have asked twice.
     for e in gone { let _ = g.world.remove(e) }
@@ -94,10 +147,10 @@ fn Game.grant(mut g: Game, gone: Vec<Entity>, made: Vec<(u64, columns.Table)>) {
 
 /// For every thing that touches another, once for each that it touches. The next time has what the last one gave. The others are as they
 /// were before the system, whatever becomes of them in it.
-fn Game.run_touching(mut g: Game, i: u64, arguments: Vec<columns.Value>) needs { rt.Code, std.tasks.Tasks } fails { Broke } {
+fn Game.run_touching(mut g: Game, i: u64, the: Vec<(columns.Column, columns.Value)>, arguments: Vec<columns.Value>) needs { rt.Code, std.tasks.Tasks } fails { Broke } {
     if g.circles.is_none() { g.circles = .Some(Circles.of(g.world)) }
     let .Some(c) = std.mem.take(mut g.circles) else { return }
-    let ran = try g.run_pairs(i, mut c, arguments)
+    let ran = try g.run_pairs(i, mut c, the, arguments)
     // Unless it has changed who is there.
     match move ran {
         .Ok(same) => if same { g.circles = .Some(move c) }
@@ -112,7 +165,7 @@ fn Game.run_touching(mut g: Game, i: u64, arguments: Vec<columns.Value>) needs {
 fn World.having(w: World, components: Vec<str>) -> Vec<bool> { [components.all({ x => g.components.contains(x) }) for g in w.groups] }
 
 /// True if everyone who can touch is still there, and nobody new.
-fn Game.run_pairs(mut g: Game, i: u64, mut c: Circles, arguments: Vec<columns.Value>) -> bool needs { rt.Code, std.tasks.Tasks } fails { Broke } {
+fn Game.run_pairs(mut g: Game, i: u64, mut c: Circles, the: Vec<(columns.Column, columns.Value)>, arguments: Vec<columns.Value>) -> bool needs { rt.Code, std.tasks.Tasks } fails { Broke } {
     let (is_mine, is_other) = (g.world.having(g.systems[i].needs), g.world.having(g.systems[i].others))
     if !is_mine.any({ x => x }) || !is_other.any({ x => x }) { return true }
     let known = c.touching(is_mine, is_other)
@@ -126,6 +179,7 @@ fn Game.run_pairs(mut g: Game, i: u64, mut c: Circles, arguments: Vec<columns.Va
     let order = by_count(t)
     let f = g.systems[i].function
     let shapes = g.script.functions[f].takes()
+    if g.systems[i].the is .Some(x) { shapes.retain({ s => s != x.shape }) }
     for x in g.script.functions[f].gives { if !shapes.contains(x) { shapes.push(x.clone()) } }
     let table = g.script.table(shapes)
     let from = [source(g.script, f, x.shape, x.field) for x in table.columns]
@@ -146,7 +200,7 @@ fn Game.run_pairs(mut g: Game, i: u64, mut c: Circles, arguments: Vec<columns.Va
         table.len = others.len()
         if table.len == 0 { break }
         for k in 0..table.columns.len() { if from[k].2 { g.world.gather(c, others, from[k].0, from[k].1, mut table.columns[k]) } }
-        let w = g.script.compute(f, mut table, arguments) catch { e => fail Broke { why: e.why.clone() } }
+        let w = compute(mut g.script, f, mut table, the, arguments)?
         let who = [g.world.entity_at(c, order[r.row].0) for r in w.asked.requests]
         g.want(w.asked, who, mut wanted)?
         table.keep(move w)
@@ -154,7 +208,7 @@ fn Game.run_pairs(mut g: Game, i: u64, mut c: Circles, arguments: Vec<columns.Va
     }
     let made = g.made(wanted)?
     for x in g.script.functions[f].gives { for k in 0..result.columns.len() { if result.columns[k].shape == x { g.world.scatter(c, mine, result.columns[k]) } } }
-    g.grant(wanted.gone, made)
+    g.grant(wanted, made)
     wanted.gone.is_empty() && made.is_empty()
 }
 
