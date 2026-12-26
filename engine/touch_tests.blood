@@ -54,7 +54,7 @@ fn sparks(from: str, to: str) -> str {
 fn refusal(text: str) -> str fails { bound.LoadError } { match (try Game.new(script(text)?, [("dt", .Float(0.5))])) { .Ok(_) => "", .Err(Refused { why }) => why.clone() } }
 
 test "a rule makes something, and takes something out" {
-    provide { rt.Code.None } {
+    provide { std.tasks.PoolTasks, rt.Code.None } {
         let g = game(SPARKS)?
         let a = g.spawn("walker", [.Float(1.0), .Float(2.0), .Float(-1.0)])?
         let b = g.spawn("walker", [.Float(50.0), .Float(2.0), .Float(10.0)])?
@@ -74,7 +74,7 @@ test "a rule makes something, and takes something out" {
 }
 
 test "a rule that fails has made nothing and taken nothing out" {
-    provide { rt.Code.None } {
+    provide { std.tasks.PoolTasks, rt.Code.None } {
         // The second one fails in the rule, then in what it makes.
         for bad in [("match {\n        h.hp <= 0.0", "match {\n        1.0 / (p.x - 2.0) > 9.0 => ()\n        h.hp <= 0.0"), ("left / 1.0", "left / (x - 2.0)")] {
             let g = game(sparks(bad.0, bad.1))?
@@ -92,7 +92,7 @@ test "a rule that fails has made nothing and taken nothing out" {
 }
 
 test "what touches reacts, once for each" {
-    provide { rt.Code.None } {
+    provide { std.tasks.PoolTasks, rt.Code.None } {
         let g = game(SPARKS)?
         let a = g.spawn("walker", [.Float(0.0), .Float(0.0), .Float(100.0)])?
         let b = g.spawn("walker", [.Float(1.5), .Float(0.0), .Float(200.0)])?
@@ -108,7 +108,7 @@ test "what touches reacts, once for each" {
 }
 
 test "a rule for things that touch changes while the game runs, and nothing else does" {
-    provide { rt.Code.None } {
+    provide { std.tasks.PoolTasks, rt.Code.None } {
         let g = game(SPARKS)?
         let a = g.spawn("walker", [.Float(0.0), .Float(0.0), .Float(100.0)])?
         let _ = g.spawn("walker", [.Float(1.0), .Float(0.0), .Float(20.0)])?
@@ -124,7 +124,7 @@ test "a rule for things that touch changes while the game runs, and nothing else
 }
 
 test "a rule without components runs once" {
-    provide { rt.Code.None } {
+    provide { std.tasks.PoolTasks, rt.Code.None } {
         let text = "$SPARKS\npub fn rain(dt: Float) -> () requires World {\n    for i in 1..3 {\n        World.Spark(Float.from(i), 0.0, 60.0)\n    }\n}\n"
         let g = game(text)?
         g.tick()
@@ -162,44 +162,71 @@ fn scattered(mut r: std.rand.Rng, n: u64, wide: f64) -> Circles {
 }
 
 test "nobody who touches is missed" (seed: u64) {
-    let r = std.rand.seeded(seed)
-    let found: u64 = 0
-    for _ in 0..12 {
-        let n = 10 + r.below(500)
-        let c = scattered(mut r, n, WIDTHS[r.below(4)])
-        // Some against others, among themselves, and against a few.
-        let sides: Vec<(Vec<bool>, Vec<bool>)> = [([true, true, true], [true, true, true]), ([false, true, false], [true, false, true]), ([true, true, false], [false, true, true]), ([true, true, true], [true, false, false])]
-        for (mine, others) in sides {
-            let (is_mine, is_other) = (c.members(mine), c.members(others))
-            let t = c.known[c.touching(mine, others)]
-            let seen: Set<u32> = Set.new()
-            let crowded = false
-            for k in 0..t.who.len() { assert seen.insert(t.who[k]) && t.starts[k] < t.starts[k + 1] && is_mine.contains(t.who[k]) }
-            for i in is_mine {
-                let near: Vec<u32> = []
-                let a = i.to_u64()
-                for o in is_other {
-                    let b = o.to_u64()
-                    let (dx, dy, both) = (c.xs[a] - c.xs[b], c.ys[a] - c.ys[b], c.radii[a] + c.radii[b])
-                    if a != b && dx * dx + dy * dy < both * both { near.push(o) }
+    provide { std.tasks.PoolTasks } {
+        let r = std.rand.seeded(seed)
+        let found: u64 = 0
+        for _ in 0..12 {
+            let n = 10 + r.below(500)
+            let c = scattered(mut r, n, WIDTHS[r.below(4)])
+            // Some against others, among themselves, and against a few.
+            let sides: Vec<(Vec<bool>, Vec<bool>)> = [([true, true, true], [true, true, true]), ([false, true, false], [true, false, true]), ([true, true, false], [false, true, true]), ([true, true, true], [true, false, false])]
+            for (mine, others) in sides {
+                let (is_mine, is_other) = (c.members(mine), c.members(others))
+                let t = c.known[c.touching(mine, others)]
+                let seen: Set<u32> = Set.new()
+                let crowded = false
+                for k in 0..t.who.len() { assert seen.insert(t.who[k]) && t.starts[k] < t.starts[k + 1] && is_mine.contains(t.who[k]) }
+                for i in is_mine {
+                    let near: Vec<u32> = []
+                    let a = i.to_u64()
+                    for o in is_other {
+                        let b = o.to_u64()
+                        let (dx, dy, both) = (c.xs[a] - c.xs[b], c.ys[a] - c.ys[b], c.radii[a] + c.radii[b])
+                        if a != b && dx * dx + dy * dy < both * both { near.push(o) }
+                    }
+                    let got: Vec<u32> = []
+                    if t.who.find_index({ x => x == i }) is .Some(k) { got = t.others[t.starts[k].to_u64()..t.starts[k + 1].to_u64()].to_vec() }
+                    got.sort()
+                    if near.len() > MOST_TOUCHED {
+                        crowded = true
+                        assert got.len() == MOST_TOUCHED && got.all({ x => near.contains(x) })
+                    } else { assert got == near }
+                    found += got.len()
                 }
-                let got: Vec<u32> = []
-                if t.who.find_index({ x => x == i }) is .Some(k) { got = t.others[t.starts[k].to_u64()..t.starts[k + 1].to_u64()].to_vec() }
-                got.sort()
-                if near.len() > MOST_TOUCHED {
-                    crowded = true
-                    assert got.len() == MOST_TOUCHED && got.all({ x => near.contains(x) })
-                } else { assert got == near }
-                found += got.len()
+                assert t.crowded == crowded
             }
-            assert t.crowded == crowded
         }
+        assert found > 0
     }
-    assert found > 0
+}
+
+/// What the others of each are, sorted.
+fn known(t: Touching) -> Vec<(u32, Vec<u32>)> {
+    let out: Vec<(u32, Vec<u32>)> = []
+    for k in 0..t.who.len() {
+        let others = t.others[t.starts[k].to_u64()..t.starts[k + 1].to_u64()].to_vec()
+        others.sort()
+        out.push((t.who[k], move others))
+    }
+    out.sort()
+    out
+}
+
+test "many circles are cut into pieces, and each touch is still found once" {
+    provide { std.tasks.PoolTasks } {
+        let r = std.rand.seeded(3)
+        let c = scattered(mut r, 6000, 500.0)
+        let all = c.members([true, true, true])
+        let levels = c.levels(all)
+        let .Some(swept) = c.sweep(levels) else { return assert false }
+        let one_by_one = c.by_grid(all, levels)
+        assert swept.others.len() > 1000 && !swept.crowded && !one_by_one.crowded
+        assert known(swept) == known(one_by_one)
+    }
 }
 
 test "a crowd in one place goes on, and says so" {
-    provide { rt.Code.None } {
+    provide { std.tasks.PoolTasks, rt.Code.None } {
         let g = game(sparks("/ 10.0", "/ 1000.0"))?
         for _ in 0..200 { let _ = g.spawn("walker", [.Float(5.0), .Float(5.0), .Float(1.0)])? }
         g.tick()

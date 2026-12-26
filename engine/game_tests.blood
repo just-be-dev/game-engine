@@ -57,7 +57,7 @@ fn float(w: World, e: Entity, component: str, field: str) -> f64 { if w.get(e, c
 const ARMOR: [(str, str); 3] = [("poison: Float }", "poison: Float, armor: Float }"), ("poison: 1.0 }", "poison: 1.0, armor: 0.25 }"), ("h.poison * dt", "h.poison * (1.0 - h.armor) * dt")]
 
 test "systems run on what has their components" {
-    provide { rt.Code.None } {
+    provide { std.tasks.PoolTasks, rt.Code.None } {
         let g = game(RULES)?
         let a = g.spawn("walker", [.Float(1.0), .Float(2.0)])?
         let b = g.spawn("post", [.Float(7.0)])?
@@ -70,7 +70,7 @@ test "systems run on what has their components" {
 }
 
 test "somebody who is gone stays gone" {
-    provide { rt.Code.None } {
+    provide { std.tasks.PoolTasks, rt.Code.None } {
         let g = game(RULES)?
         let all: Vec<Entity> = []
         for i in 0..5 { all.push(g.spawn("walker", [.Float(i.to_f64()), .Float(0.0)])?) }
@@ -85,7 +85,7 @@ test "somebody who is gone stays gone" {
 }
 
 test "edit 1: a rule changes and nothing in the world does" {
-    provide { rt.Code.None } {
+    provide { std.tasks.PoolTasks, rt.Code.None } {
         let g = game(RULES)?
         let last = g.spawn("walker", [.Float(0.0), .Float(0.0)])?
         for i in 1..1000 { last = g.spawn("walker", [.Float(i.to_f64()), .Float(0.0)])? }
@@ -104,7 +104,7 @@ test "edit 2: a script that doesn't check never gets to the game" {
 }
 
 test "edit 3: a new field starts with what the script says" {
-    provide { rt.Code.None } {
+    provide { std.tasks.PoolTasks, rt.Code.None } {
         let g = game(RULES)?
         let a = g.spawn("walker", [.Float(3.0), .Float(4.0)])?
         g.tick()
@@ -120,7 +120,7 @@ test "edit 3: a new field starts with what the script says" {
 }
 
 test "edit 4: a rule that fails pauses, and the others go on" {
-    provide { rt.Code.None } {
+    provide { std.tasks.PoolTasks, rt.Code.None } {
         let g = game(RULES)?
         let a = g.spawn("walker", [.Float(0.0), .Float(0.0)])?
         let b = g.spawn("walker", [.Float(0.0), .Float(0.0)])?
@@ -144,7 +144,7 @@ test "edit 4: a rule that fails pauses, and the others go on" {
 }
 
 test "edit 5: a field goes, and comes back with its values" {
-    provide { rt.Code.None } {
+    provide { std.tasks.PoolTasks, rt.Code.None } {
         let g = game(RULES)?
         let a = g.spawn("walker", [.Float(0.0), .Float(0.0)])?
         let b = g.spawn("walker", [.Float(0.0), .Float(0.0)])?
@@ -162,7 +162,7 @@ test "edit 5: a field goes, and comes back with its values" {
 }
 
 test "a component goes and comes back" {
-    provide { rt.Code.None } {
+    provide { std.tasks.PoolTasks, rt.Code.None } {
         let g = game(RULES)?
         let a = g.spawn("walker", [.Float(0.0), .Float(0.0)])?
         g.tick()
@@ -178,7 +178,7 @@ test "a component goes and comes back" {
 }
 
 test "an Int becomes a Float" {
-    provide { rt.Code.None } {
+    provide { std.tasks.PoolTasks, rt.Code.None } {
         let g = game("type Score = { points: Int }\npub fn player() -> Score { { points: 7 } }\npub fn count(s: Score) -> Score { { points: s.points + 1 } }")?
         let a = g.spawn("player", [])?
         g.tick()
@@ -189,7 +189,7 @@ test "an Int becomes a Float" {
 }
 
 test "a script that asks for what the engine doesn't have" {
-    provide { rt.Code.None } {
+    provide { std.tasks.PoolTasks, rt.Code.None } {
         let g = game(RULES)?
         let a = g.spawn("walker", [.Float(0.0), .Float(0.0)])?
         let .Err(e) = (try g.update(script(changed([("dt: Float", "time: Float"), ("* dt", "* time")]))?)) else { assert false; return }

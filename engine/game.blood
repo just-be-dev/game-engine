@@ -181,7 +181,7 @@ pub fn Game.spawn(mut g: Game, name: str, arguments: [columns.Value]) -> Entity 
 }
 
 /// Run every system once.
-pub fn Game.tick(mut g: Game) needs { rt.Code } {
+pub fn Game.tick(mut g: Game) needs { rt.Code, std.tasks.Tasks } {
     let before = std.perf.now_ns()
     // The host may have moved something.
     g.circles = .None

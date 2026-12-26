@@ -61,7 +61,7 @@ fn Circles.of(w: World) -> Circles {
 }
 
 /// The place in `known` of who touches whom between these groups.
-fn Circles.touching(mut c: Circles, mine: Vec<bool>, other: Vec<bool>) -> u64 {
+fn Circles.touching(mut c: Circles, mine: Vec<bool>, other: Vec<bool>) -> u64 needs { std.tasks.Tasks } {
     if c.known.find_index({ t => t.mine == mine && t.other == other }) is .Some(i) { return i }
     let others = c.members(other)
     let t = if others.len() <= MOST_TOUCHED { c.by_each(mine, others) } else {
@@ -96,37 +96,47 @@ fn Circles.place(c: Circles, i: u32) -> (u64, u64) {
 
 /// Compare everything with a few others, such as one player among a crowd.
 fn Circles.by_each(c: Circles, mine: Vec<bool>, others: Vec<u32>) -> Touching {
-    let pairs: Vec<(u32, u32)> = []
+    let s = Swept { pairs: [], counts: [] }
     for o in others {
         let k = o.to_u64()
         let (x, y, r) = (c.xs[k], c.ys[k], c.radii[k])
         for g in 0..mine.len() { if mine[g] { for i in c.starts[g]..c.starts[g + 1] {
             let (dx, dy, both) = (c.xs[i] - x, c.ys[i] - y, c.radii[i] + r)
-            if dx * dx + dy * dy < both * both && i != k { pairs.push((i.to_u32(), o)) }
+            if dx * dx + dy * dy < both * both && i != k { s.pairs.push((i.to_u32(), o)) }
         } } }
     }
-    gathered(pairs, c.xs.len())
+    gathered([move s], c.xs.len())
 }
 
-/// The pairs by their first circle, of `n`.
-fn gathered(pairs: Vec<(u32, u32)>, n: u64) -> Touching {
+/// The pairs by their first circle, of `n`: those of the first piece first, and no more for one than it can have.
+fn gathered(swept: Vec<Swept>, n: u64) -> Touching {
     let t = Touching { mine: [], other: [] }
-    if pairs.is_empty() { return t }
+    let total: u64 = 0
+    for s in swept { total += s.pairs.len() }
+    if total == 0 { return t }
     let next: Vec<u32> = Vec.filled(n + 1, 0)
-    for p in pairs { next[p.0.to_u64() + 1] += 1 }
+    for s in swept { for p in s.pairs { next[p.0.to_u64() + 1] += 1 } }
     for i in 0..n {
+        if next[i + 1] > MOST_TOUCHED.to_u32() {
+            next[i + 1] = MOST_TOUCHED.to_u32()
+            t.crowded = true
+        }
         if next[i + 1] > 0 {
             t.who.push(i.to_u32())
             t.starts.push(next[i] + next[i + 1])
         }
         next[i + 1] += next[i]
     }
-    t.others = Vec.filled(pairs.len(), 0)
-    for p in pairs {
-        let at = next[p.0.to_u64()]
+    t.others = Vec.filled(next[n].to_u64(), 0)
+    // Where each one's end, before `next` moves on.
+    let ends = if t.crowded { next.clone() } else { [] }
+    for s in swept { for p in s.pairs {
+        let i = p.0.to_u64()
+        let at = next[i]
+        if t.crowded && at == ends[i + 1] { continue }
         t.others[at.to_u64()] = p.1
-        next[p.0.to_u64()] = at + 1
-    }
+        next[i] = at + 1
+    } }
     t
 }
 
@@ -142,7 +152,7 @@ fn size_of(radius: f64) -> u64 {
     n
 }
 
-fn Circles.levels(c: Circles, members: Vec<u32>) -> Vec<Level> {
+fn Circles.levels(c: Circles, members: Vec<u32>) -> Vec<Level> needs { std.tasks.Tasks } {
     let sizes: Vec<Vec<u32>> = [[] for _ in 0u64..81]
     let last: (f64, u64) = (-1.0, 0)
     for i in members {
@@ -168,20 +178,24 @@ fn Circles.levels(c: Circles, members: Vec<u32>) -> Vec<Level> {
     if n.to_f64() > at { n - 1 } else { n }
 }
 
-fn Circles.level(c: Circles, move ids: Vec<u32>, cell: f64) -> Level {
+/// How many circles a core takes on at a time.
+const CHUNK: u64 = 8192
+
+fn Circles.level(c: Circles, move ids: Vec<u32>, cell: f64) -> Level needs { std.tasks.Tasks } {
     let n = ids.len()
     let side: u64 = 4
     while side * side * 2 < n { side *= 2 }
     let mask = side.to_i64() - 1
     let cells: Vec<u32> = Vec.filled(n, 0)
+    std.tasks.par_for_chunks_mut(mut cells[..], CHUNK) { p, mut part => for k in 0..part.len() {
+        let i = ids[p * CHUNK + k].to_u64()
+        part[k] = ((cell_at(c.ys[i], cell) & mask) * side.to_i64() + (cell_at(c.xs[i], cell) & mask)).to_u32()
+    } }
     let starts: Vec<u32> = Vec.filled(side * side + 1, 0)
     let widest: f64 = 0.0
     for k in 0..n {
-        let i = ids[k].to_u64()
-        let at = (cell_at(c.ys[i], cell) & mask) * side.to_i64() + (cell_at(c.xs[i], cell) & mask)
-        cells[k] = at.to_u32()
-        starts[at.to_u64() + 1] += 1
-        widest = std.f64.max(widest, c.radii[i])
+        starts[cells[k].to_u64() + 1] += 1
+        widest = std.f64.max(widest, c.radii[ids[k].to_u64()])
     }
     for i in 0..side * side { starts[i + 1] += starts[i] }
     let next = starts.clone()
@@ -195,7 +209,7 @@ fn Circles.level(c: Circles, move ids: Vec<u32>, cell: f64) -> Level {
     l
 }
 
-/// The pairs of a sweep, each both ways, as long as neither has too many.
+/// The pairs that a sweep finds, each both ways, as long as neither has too many.
 struct Swept { pairs: Vec<(u32, u32)>, counts: Vec<u8>, over: u64 = 0 }
 
 @inline(always) fn Swept.add(mut s: Swept, a: u32, b: u32) {
@@ -205,40 +219,64 @@ struct Swept { pairs: Vec<(u32, u32)>, counts: Vec<u8>, over: u64 = 0 }
     } else { s.over += 1 } }
 }
 
+/// The work of a sweep is cut into this many pieces, on any machine, so that it finds the same pairs in the same order on all of them.
+const PIECES: u64 = 32
+
+/// A piece of a sweep: some rows of a level, or some of its circles against those of the smaller levels.
+@derive(Copy)
+struct Piece { level: u64, smaller: bool, from: u64, to: u64 }
+
 /// Everyone against everyone, each pair looked at once. `.None` if it's so crowded that most of the pairs would be for nothing.
-fn Circles.sweep(c: Circles, levels: Vec<Level>) -> Option<Touching> {
-    let s = Swept { pairs: [], counts: Vec.filled(c.xs.len(), 0) }
+fn Circles.sweep(c: Circles, levels: Vec<Level>) -> Option<Touching> needs { std.tasks.Tasks } {
+    let pieces: Vec<Piece> = []
+    for smaller in [false, true] { for i in 0..levels.len() {
+        if smaller && i == 0 { continue }
+        let n = if smaller { levels[i].circles.len() } else { levels[i].side }
+        // A few circles aren't worth the trouble.
+        let cuts = if levels[i].circles.len() < 2000 { 1 } else { std.num.min(PIECES, n) }
+        for k in 0..cuts { pieces.push(Piece { level: i, smaller, from: n * k / cuts, to: n * (k + 1) / cuts }) }
+    } }
     let enough = c.xs.len() * 4 + 1000
-    for l in levels {
-        let last = l.side - 1
-        for y in 0..l.side {
-            let row = y * l.side
-            let below = (y + 1 & last) * l.side
-            for x in 0..l.side {
-                let from = l.starts[row + x].to_u64()
-                let to = l.starts[row + x + 1].to_u64()
-                if from == to { continue }
-                // Its own cell, the one to the right and the three below.
-                for a in from..to {
-                    l.after(a, a + 1, if x < last { l.starts[row + x + 2].to_u64() } else { to }, mut s)
-                    if x == last { l.after(a, l.starts[row].to_u64(), l.starts[row + 1].to_u64(), mut s) }
-                    if x > 0 && x < last { l.after(a, l.starts[below + x - 1].to_u64(), l.starts[below + x + 2].to_u64(), mut s) } else { for z in [x + last & last, x, x + 1 & last] { l.after(a, l.starts[below + z].to_u64(), l.starts[below + z + 1].to_u64(), mut s) } }
-                    if s.over > enough { return .None }
-                }
+    let swept = std.tasks.par_map_dynamic(pieces[..], 1) { p => c.sweep_piece(levels, p, enough) }
+    let over: u64 = 0
+    for s in swept { over += s.over }
+    if over > enough { return .None }
+    let t = gathered(swept, c.xs.len())
+    if over > 0 { t.crowded = true }
+    .Some(move t)
+}
+
+fn Circles.sweep_piece(c: Circles, levels: Vec<Level>, p: Piece, enough: u64) -> Swept {
+    let s = Swept { pairs: [], counts: Vec.filled(c.xs.len(), 0) }
+    let l = levels[p.level]
+    if p.smaller {
+        for a in l.circles[p.from..p.to] {
+            for j in 0..p.level { for z in levels[j].cells_near(a.x, a.y, a.radius) { for k in z.0..z.1 {
+                let b = levels[j].circles[k]
+                if touch(a, b) { s.add(a.id, b.id) }
+            } } }
+            if s.over > enough { return s }
+        }
+        return s
+    }
+    let last = l.side - 1
+    for y in p.from..p.to {
+        let row = y * l.side
+        let below = (y + 1 & last) * l.side
+        for x in 0..l.side {
+            let from = l.starts[row + x].to_u64()
+            let to = l.starts[row + x + 1].to_u64()
+            if from == to { continue }
+            // Its own cell, the one to the right and the three below.
+            for a in from..to {
+                l.after(a, a + 1, if x < last { l.starts[row + x + 2].to_u64() } else { to }, mut s)
+                if x == last { l.after(a, l.starts[row].to_u64(), l.starts[row + 1].to_u64(), mut s) }
+                if x > 0 && x < last { l.after(a, l.starts[below + x - 1].to_u64(), l.starts[below + x + 2].to_u64(), mut s) } else { for z in [x + last & last, x, x + 1 & last] { l.after(a, l.starts[below + z].to_u64(), l.starts[below + z + 1].to_u64(), mut s) } }
+                if s.over > enough { return s }
             }
         }
     }
-    // Smaller ones against larger ones.
-    for i in 1..levels.len() { for a in levels[i].circles {
-        for j in 0..i { for z in levels[j].cells_near(a.x, a.y, a.radius) { for k in z.0..z.1 {
-            let b = levels[j].circles[k]
-            if touch(a, b) { s.add(a.id, b.id) }
-        } } }
-        if s.over > enough { return .None }
-    } }
-    let t = gathered(s.pairs, c.xs.len())
-    t.crowded = s.over > 0
-    .Some(move t)
+    s
 }
 
 /// Compare circle `a` of the grid with those from `from` up to `to`.

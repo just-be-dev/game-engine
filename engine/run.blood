@@ -16,7 +16,7 @@ struct Wanted {
 /// `count` things that function `f` makes, with the arguments for each.
 struct Order { f: u64, count: u64 = 0, arguments: Vec<columns.Value> = [] }
 
-fn Game.run(mut g: Game, i: u64) needs { rt.Code } {
+fn Game.run(mut g: Game, i: u64) needs { rt.Code, std.tasks.Tasks } {
     let arguments: Vec<columns.Value> = []
     for name in g.systems[i].inputs { for x in g.inputs { if x.0 == name { arguments.push(x.1) } } }
     let ran = try { if g.systems[i].others.is_empty() { g.run_each(i, arguments)? } else { g.run_touching(i, arguments)? } }
@@ -94,7 +94,7 @@ fn Game.grant(mut g: Game, gone: Vec<Entity>, made: Vec<(u64, columns.Table)>) {
 
 /// For every thing that touches another, once for each that it touches. The next time has what the last one gave. The others are as they
 /// were before the system, whatever becomes of them in it.
-fn Game.run_touching(mut g: Game, i: u64, arguments: Vec<columns.Value>) needs { rt.Code } fails { Broke } {
+fn Game.run_touching(mut g: Game, i: u64, arguments: Vec<columns.Value>) needs { rt.Code, std.tasks.Tasks } fails { Broke } {
     if g.circles.is_none() { g.circles = .Some(Circles.of(g.world)) }
     let .Some(c) = std.mem.take(mut g.circles) else { return }
     let ran = try g.run_pairs(i, mut c, arguments)
@@ -112,7 +112,7 @@ fn Game.run_touching(mut g: Game, i: u64, arguments: Vec<columns.Value>) needs {
 fn World.having(w: World, components: Vec<str>) -> Vec<bool> { [components.all({ x => g.components.contains(x) }) for g in w.groups] }
 
 /// True if everyone who can touch is still there, and nobody new.
-fn Game.run_pairs(mut g: Game, i: u64, mut c: Circles, arguments: Vec<columns.Value>) -> bool needs { rt.Code } fails { Broke } {
+fn Game.run_pairs(mut g: Game, i: u64, mut c: Circles, arguments: Vec<columns.Value>) -> bool needs { rt.Code, std.tasks.Tasks } fails { Broke } {
     let (is_mine, is_other) = (g.world.having(g.systems[i].needs), g.world.having(g.systems[i].others))
     if !is_mine.any({ x => x }) || !is_other.any({ x => x }) { return true }
     let known = c.touching(is_mine, is_other)

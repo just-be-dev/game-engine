@@ -107,7 +107,7 @@ fn run(w: Wanted) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.ta
         tell(mut g)
         if now.numbers.second > told {
             told = now.numbers.second
-            std.sys.Stdio.eprintln("$told s: ${now.numbers.told()}")
+            std.sys.Stdio.eprintln("$told s: ${now.numbers.told_all()}")
         }
         w.seconds == 0 || g.ticks < w.seconds * 60
     } } catch { window.NoWindow { why } => {

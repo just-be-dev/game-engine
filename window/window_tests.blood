@@ -92,7 +92,7 @@ test "the world fits the window" {
 }
 
 test "a frame has a dot for whoever has a place" {
-    provide { rt.Code.None } {
+    provide { std.tasks.PoolTasks, rt.Code.None } {
         let g = game(RULES)?
         let _ = g.spawn("plain", [.Float(10.0), .Float(20.0)])?
         let player = g.spawn("player", [.Float(100.0), .Float(50.0)])?
@@ -134,7 +134,7 @@ fn red(x: u32, y: u32) -> u32 needs { sdl.Host } { sdl.Host.pixel(x, y) >> 16 }
 
 /// Where there's a graphics card, or something that does its work, draw a frame that nobody sees and look at it.
 test "the picture shows the dots, turned pictures and what is wrong" {
-    provide { rt.Code.None, sdl.Host } {
+    provide { std.tasks.PoolTasks, rt.Code.None, sdl.Host } {
         let _ = open((400.0, 300.0), "test", false) catch { _ => return }
         let shelf = Shelf { folder: "", letters: sdl.Host.letters() }
         let g = game(RULES)?
