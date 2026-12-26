@@ -66,6 +66,8 @@ fn run(w: Wanted) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.ta
             g.tick()
             took.push(g.took_ns)
         }
+        // A rule that failed takes no time, so say so.
+        tell(mut g)
         took.sort()
         std.sys.Stdio.write_out("${w.walkers} walkers, ${g.systems.len()} systems: a tick takes ${took[150] / 1000} us\n")?
         if window.time_drawing(g, WORLD) is .Some(us) { std.sys.Stdio.write_out("drawing a frame takes $us us, the graphics card included\n")? }

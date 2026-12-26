@@ -65,7 +65,7 @@ If a rule fails while it runs, like a division by zero, only that rule pauses. Y
 
 With the demo's six systems, a tick over 100,000 walkers takes about 2.5 ms on an M1 Pro, and drawing them all takes about 7.2 ms, graphics card included. That's with another copy of the demo open. A frame at 60 a second is 16.7 ms, so it holds a steady 60. The window shows how many frames you get, the longest one and what the rules took. To time your own machine, run `out/demo --time demo/rules.telos`.
 
-Functions that only compute are the fast ones. A loop or a list in a system still works, but it's roughly 100 times slower, and the game tells you which system it is and why.
+Functions that only compute are the fast ones. That includes `std/float`, so a square root for every walker adds about 0.4 ms. A sine and a cosine for every walker add about 17 ms, which is a whole frame, so keep those for fewer things. A loop or a list in a system still works, but it's roughly 100 times slower, and the game tells you which system it is and why.
 
 ## Where things are
 
