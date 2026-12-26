@@ -2,6 +2,9 @@
 
 type Position = { x: Float, y: Float }
 
+/// How far something reaches from its position. Two that touch, touch in rules that take an `other`.
+type Body = { radius: Float }
+
 type Velocity = { x: Float, y: Float }
 
 type Health = { hp: Float, poison: Float }
@@ -9,24 +12,43 @@ type Health = { hp: Float, poison: Float }
 /// Something that goes where the keys say.
 type Steered = { speed: Float }
 
+/// Something that lasts for a while.
+type Age = { left: Float }
+
 /// How something looks. The colors go from 0 to 1.
 type Dot = { size: Float, red: Float, green: Float, blue: Float }
 
 /// What somebody new has, and what a field that you add starts with.
 fn new_health() -> Health {
-    { hp: 100.0, poison: 1.0 }
+    { hp: 100.0, poison: 0.0 }
 }
 
-/// Somebody at a place, going somewhere. Those from the left are the sickest.
-pub fn walker(x: Float, y: Float, dx: Float, dy: Float) -> (Position, Velocity, Health, Dot) {
-    let health = { ..new_health(), hp: 40.0 + x * 0.15 }
-    ({ x, y }, { x: dx, y: dy }, health, { size: 0.8, red: 1.0, green: 1.0, blue: 1.0 })
+/// What rules can ask of the world: `Despawn` takes the thing out that the rule runs for, and each of the others makes what the
+/// function of that name gives.
+effect World =
+    | Walker(x: Float, y: Float, dx: Float, dy: Float) -> ()
+    | Spark(x: Float, y: Float, dx: Float, dy: Float) -> ()
+    | Despawn -> ()
+
+/// Somebody at a place, going somewhere. Those at the left edge are poisoned.
+pub fn walker(x: Float, y: Float, dx: Float, dy: Float) -> (Position, Velocity, Body, Health, Dot) {
+    let poison = match {
+        x < 2.0 => 10.0
+        _ => 0.0
+    }
+    let dot = { size: 0.8, red: 1.0, green: 1.0, blue: 1.0 }
+    ({ x, y }, { x: dx, y: dy }, { radius: 0.2 }, { ..new_health(), poison }, dot)
+}
+
+/// What is left of a walker, for a moment.
+pub fn spark(x: Float, y: Float, dx: Float, dy: Float) -> (Position, Velocity, Age, Dot) {
+    ({ x, y }, { x: dx, y: dy }, { left: 0.5 }, { size: 1.2, red: 1.0, green: 0.7, blue: 0.1 })
 }
 
 /// The one that you steer.
-pub fn player() -> (Position, Velocity, Steered, Dot) {
+pub fn player() -> (Position, Velocity, Body, Steered, Dot) {
     let dot = { size: 9.0, red: 0.3, green: 0.9, blue: 1.0 }
-    ({ x: 200.0, y: 150.0 }, { x: 0.0, y: 0.0 }, { speed: 120.0 }, dot)
+    ({ x: 100.0, y: 75.0 }, { x: 0.0, y: 0.0 }, { radius: 4.5 }, { speed: 120.0 }, dot)
 }
 
 /// `steer_x` and `steer_y` are -1, 0 or 1.
@@ -63,6 +85,45 @@ fn between(x: Float, low: Float, high: Float) -> Float {
     }
 }
 
+/// Whoever touches a poisoned one is poisoned, too.
+pub fn infect(h: Health, other: { h: Health }) -> Health {
+    match {
+        other.h.poison > h.poison => { ..h, poison: other.h.poison }
+        _ => h
+    }
+}
+
+/// Whoever touches the one that you steer bursts, and somebody new comes in on the other side.
+pub fn pop(p: Position, v: Velocity, h: Health, other: { s: Steered }) -> () requires World {
+    burst(p, v)
+    World.Walker(400.0 - p.x, 300.0 - p.y, v.x, v.y)
+}
+
+pub fn die(p: Position, v: Velocity, h: Health) -> () requires World {
+    match {
+        h.hp <= 0.0 => {
+            burst(p, v)
+            World.Walker(p.x, 300.0 - p.y, v.x, v.y)
+        }
+        _ => ()
+    }
+}
+
+/// Go, and leave sparks.
+fn burst(p: Position, v: Velocity) -> () requires World {
+    World.Spark(p.x, p.y, 30.0, v.y)
+    World.Spark(p.x, p.y, -30.0, v.y)
+    World.Despawn
+}
+
+pub fn fade(a: Age, dt: Float) -> Age requires World {
+    match {
+        a.left <= 0.0 => World.Despawn
+        _ => ()
+    }
+    { left: a.left - dt }
+}
+
 pub fn sicken(h: Health, dt: Float) -> Health {
     match {
         h.hp > 0.0 => { ..h, hp: h.hp - h.poison * dt }
@@ -70,7 +131,11 @@ pub fn sicken(h: Health, dt: Float) -> Health {
     }
 }
 
-/// The sicker, the redder.
+/// Who is poisoned is green, and turns red.
 pub fn look(h: Health, d: Dot) -> Dot {
-    { ..d, green: h.hp / 100.0, blue: h.hp / 100.0 }
+    let healthy = h.hp / 100.0
+    match {
+        h.poison > 0.0 => { ..d, size: 1.2, red: 1.0 - healthy, green: healthy, blue: 0.2 }
+        _ => { ..d, size: 0.8, red: 1.0, green: healthy, blue: healthy }
+    }
 }

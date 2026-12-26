@@ -92,7 +92,7 @@ pub fn play(mut g: engine.Game, path: str, move files: watch.Files, look: Look, 
                 }
                 let clock = ui.WindowHost.now_ns()
                 if at == 0 && clock > steps.last + 100_000_000 { at = clock }
-                if at != 0 { ticks = steps.due(at) }
+                if at != 0 { ticks = worth(steps.due(at), g.took_ns) }
             }
             if !open || !turn(mut g, now) { break }
             now.keys.settle()

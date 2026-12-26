@@ -26,3 +26,7 @@ fn Steps.due(mut s: Steps, now: u64) -> u64 {
     s.left -= n * engine.FRAME_NS
     n
 }
+
+/// How many of the `due` ticks to do if one takes `took_ns`. When the rules are too slow for the screen, catching up would only make the
+/// next frame later still, so the game gets a little slower instead.
+fn worth(due: u64, took_ns: u64) -> u64 { std.num.min(due, std.num.max(engine.FRAME_NS / std.num.max(took_ns, 1), 2)) }

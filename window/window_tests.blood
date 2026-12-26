@@ -163,3 +163,8 @@ test "the picture shows the dots" {
         sh.close()
     }
 }
+
+test "slow rules don't have to catch up" {
+    assert worth(4, 0) == 4 && worth(4, 2_000_000) == 4 && worth(4, 5_000_000) == 3
+    assert worth(4, 15_000_000) == 2 && worth(1, 40_000_000) == 1 && worth(0, 40_000_000) == 0
+}

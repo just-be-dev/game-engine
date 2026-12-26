@@ -54,7 +54,7 @@ jobs:
         if: runner.os == 'macOS'
         run: |
           cp demo/rules.telos out/live.telos
-          (sleep 5 && sed -i '' 's|green: h.hp / 100.0, blue: h.hp / 100.0|green: 0.8, blue: 0.1|' out/live.telos) &
+          (sleep 5 && sed -i '' 's/green: healthy, blue: healthy/green: healthy, blue: 0.1/' out/live.telos) &
           out/demo --picture out/window.png out/live.telos 100000 10 2>&1 | tee out/log
           grep -q 'new rules' out/log
           test -s out/window.png

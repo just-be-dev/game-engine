@@ -1,0 +1,224 @@
+/// Running one system, on everything that it is for.
+///
+/// All of it is worked out before anything changes: the new values, who goes and what is made. So a system that fails for one thing
+/// changes none, and it pauses until the script changes.
+namespace engine
+
+/// Why a system failed.
+struct Broke { why: str }
+
+/// What a system wants done once it is through.
+struct Wanted {
+    gone: Vec<Entity> = []
+    make: Vec<Order> = []
+}
+
+/// `count` things that function `f` makes, with the arguments for each.
+struct Order { f: u64, count: u64 = 0, arguments: Vec<columns.Value> = [] }
+
+fn Game.run(mut g: Game, i: u64) needs { rt.Code } {
+    let arguments: Vec<columns.Value> = []
+    for name in g.systems[i].inputs { for x in g.inputs { if x.0 == name { arguments.push(x.1) } } }
+    let ran = try { if g.systems[i].others.is_empty() { g.run_each(i, arguments)? } else { g.run_touching(i, arguments)? } }
+    if ran is .Err(Broke { why }) {
+        g.systems[i].paused = why.clone()
+        g.notes.push("${g.systems[i].name} is paused, and nothing it did in this tick counts: $why")
+        return
+    }
+    let f = g.systems[i].function
+    if g.script.functions[f].gives.any({ c => c == "Position" || c == "Body" }) { g.circles = .None }
+}
+
+/// For every group that has the components.
+fn Game.run_each(mut g: Game, i: u64, arguments: Vec<columns.Value>) needs { rt.Code } fails { Broke } {
+    let f = g.systems[i].function
+    let wanted = Wanted {}
+    if g.systems[i].once {
+        let one = columns.Table { len: 1 }
+        let w = g.script.compute(f, mut one, arguments) catch { e => fail Broke { why: e.why.clone() } }
+        g.want(w.asked, [], mut wanted)?
+        let made = g.made(wanted)?
+        g.grant(wanted.gone, made)
+        return
+    }
+    let done: Vec<(u64, columns.Written)> = []
+    for j in 0..g.world.groups.len() {
+        let has = g.systems[i].needs.all({ c => g.world.groups[j].components.contains(c) })
+        if !has { continue }
+        let w = g.script.compute(f, mut g.world.groups[j].table, arguments) catch { e => fail Broke { why: e.why.clone() } }
+        let who = [g.world.groups[j].entities[r.row] for r in w.asked.requests]
+        g.want(w.asked, who, mut wanted)?
+        done.push((j, move w))
+    }
+    let made = g.made(wanted)?
+    for x in move done {
+        let (j, w) = move x
+        g.world.groups[j].table.keep(move w)
+    }
+    g.grant(wanted.gone, made)
+}
+
+/// Add what `asked` comes to. `who` has the thing behind each request, none for a system that runs once.
+fn Game.want(g: Game, asked: columns.Asked, who: Vec<Entity>, mut wanted: Wanted) fails { Broke } {
+    for n in 0..asked.requests.len() {
+        match g.wishes[asked.requests[n].operation] {
+            .Despawn => {
+                if who.is_empty() { fail Broke { why: "it asks for World.Despawn, and there's nothing that it runs for" } }
+                wanted.gone.push(who[n])
+            }
+            .Make(f) => {
+                let k = wanted.make.find_index({ o => o.f == f }) ?? wanted.make.len()
+                if k == wanted.make.len() { wanted.make.push(Order { f }) }
+                wanted.make[k].count += 1
+                asked.give(asked.requests[n], mut wanted.make[k].arguments)
+            }
+        }
+    }
+}
+
+/// Make what is wanted, in no world yet.
+fn Game.made(mut g: Game, wanted: Wanted) -> Vec<(u64, columns.Table)> needs { rt.Code } fails { Broke } {
+    let out: Vec<(u64, columns.Table)> = []
+    for o in wanted.make { out.push((o.f, g.script.make_each(o.f, o.arguments[..], o.count) catch { e => fail Broke { why: "${e.function}: ${e.why}" } })) }
+    out
+}
+
+/// Take out who goes, then put in what was made, so that a slot that is free now is used again.
+fn Game.grant(mut g: Game, gone: Vec<Entity>, made: Vec<(u64, columns.Table)>) {
+    if gone.is_empty() && made.is_empty() { return }
+    // Someone may have asked twice.
+    for e in gone { let _ = g.world.remove(e) }
+    for x in made { let _ = g.world.add(x.1, g.script.functions[x.0].gives) }
+    g.circles = .None
+}
+
+/// For every thing that touches another, once for each that it touches. The next time has what the last one gave. The others are as they
+/// were before the system, whatever becomes of them in it.
+fn Game.run_touching(mut g: Game, i: u64, arguments: Vec<columns.Value>) needs { rt.Code } fails { Broke } {
+    if g.circles.is_none() { g.circles = .Some(Circles.of(g.world)) }
+    let .Some(c) = std.mem.take(mut g.circles) else { return }
+    let ran = try g.run_pairs(i, mut c, arguments)
+    // Unless it has changed who is there.
+    match move ran {
+        .Ok(same) => if same { g.circles = .Some(move c) }
+        .Err(e) => {
+            g.circles = .Some(move c)
+            fail move e
+        }
+    }
+}
+
+/// Which groups have all of these components.
+fn World.having(w: World, components: Vec<str>) -> Vec<bool> { [components.all({ x => g.components.contains(x) }) for g in w.groups] }
+
+/// True if everyone who can touch is still there, and nobody new.
+fn Game.run_pairs(mut g: Game, i: u64, mut c: Circles, arguments: Vec<columns.Value>) -> bool needs { rt.Code } fails { Broke } {
+    let (is_mine, is_other) = (g.world.having(g.systems[i].needs), g.world.having(g.systems[i].others))
+    if !is_mine.any({ x => x }) || !is_other.any({ x => x }) { return true }
+    let known = c.touching(is_mine, is_other)
+    let t = c.known[known]
+    if t.crowded && !g.crowded.contains(g.systems[i].name) {
+        g.crowded.push(g.systems[i].name.clone())
+        g.notes.push("${g.systems[i].name}: some touch more than $MOST_TOUCHED others at once, and react to $MOST_TOUCHED of them")
+    }
+    if t.who.is_empty() { return true }
+    // Those that touch the most come first. Then the ones that still have another one to react to are the first so many rows.
+    let order = by_count(t)
+    let f = g.systems[i].function
+    let shapes = g.script.functions[f].takes()
+    for x in g.script.functions[f].gives { if !shapes.contains(x) { shapes.push(x.clone()) } }
+    let table = g.script.table(shapes)
+    let from = [source(g.script, f, x.shape, x.field) for x in table.columns]
+    let mine = [x.0 for x in order]
+    for k in 0..table.columns.len() { if !from[k].2 { g.world.gather(c, mine, from[k].0, from[k].1, mut table.columns[k]) } }
+    table.len = order.len()
+    let result = table.clone()
+    let wanted = Wanted {}
+    let round: u64 = 0
+    while table.len > 0 {
+        let others: Vec<u32> = []
+        for x in order {
+            if x.2.to_u64() <= round { break }
+            others.push(t.others[x.1.to_u64() + round])
+        }
+        // Who is through leaves with what it has.
+        for k in 0..table.columns.len() { if !from[k].2 { settle(mut table.columns[k], mut result.columns[k], others.len()) } }
+        table.len = others.len()
+        if table.len == 0 { break }
+        for k in 0..table.columns.len() { if from[k].2 { g.world.gather(c, others, from[k].0, from[k].1, mut table.columns[k]) } }
+        let w = g.script.compute(f, mut table, arguments) catch { e => fail Broke { why: e.why.clone() } }
+        let who = [g.world.entity_at(c, order[r.row].0) for r in w.asked.requests]
+        g.want(w.asked, who, mut wanted)?
+        table.keep(move w)
+        round += 1
+    }
+    let made = g.made(wanted)?
+    for x in g.script.functions[f].gives { for k in 0..result.columns.len() { if result.columns[k].shape == x { g.world.scatter(c, mine, result.columns[k]) } } }
+    g.grant(wanted.gone, made)
+    wanted.gone.is_empty() && made.is_empty()
+}
+
+/// Which of `t.who`, where its others start, and how many there are: the most first.
+fn by_count(t: Touching) -> Vec<(u32, u32, u32)> {
+    let counts: Vec<u64> = Vec.filled(MOST_TOUCHED + 1, 0)
+    for i in 0..t.who.len() { counts[(t.starts[i + 1] - t.starts[i]).to_u64()] += 1 }
+    let next: Vec<u64> = Vec.filled(MOST_TOUCHED + 1, 0)
+    let at: u64 = 0
+    let n = MOST_TOUCHED + 1
+    while n > 0 {
+        n -= 1
+        next[n] = at
+        at += counts[n]
+    }
+    let out: Vec<(u32, u32, u32)> = Vec.filled(t.who.len(), (0, 0, 0))
+    for i in 0..t.who.len() {
+        let count = t.starts[i + 1] - t.starts[i]
+        out[next[count.to_u64()]] = (t.who[i], t.starts[i], count)
+        next[count.to_u64()] += 1
+    }
+    out
+}
+
+/// The component and field behind a column, and whether they are the other one's: `h.hp` of `rule.other` is the `hp` of its `Health`.
+fn source(s: columns.Script, f: u64, shape: str, field: str) -> (str, str, bool) {
+    for p in s.functions[f].params {
+        if p.takes is .Records { shape: x, of } && x == shape { for y in of { if field.starts_with("${y.0}.") { return (y.1.clone(), field[y.0.len() + 1..].clone(), true) } } }
+    }
+    (shape.clone(), field.clone(), false)
+}
+
+/// Make `to` the values of the circles `who`, in that order.
+fn World.gather(w: World, c: Circles, who: Vec<u32>, component: str, field: str, mut to: columns.Column) {
+    let at = [g.table.find(component, field) ?? 0 for g in w.groups]
+    to.floats.clear()
+    to.ints.clear()
+    for i in who {
+        let (j, row) = c.place(i)
+        if to.kind is .Int { to.ints.push(w.groups[j].table.columns[at[j]].ints[row]) } else { to.floats.push(w.groups[j].table.columns[at[j]].floats[row]) }
+    }
+}
+
+/// The other way.
+fn World.scatter(mut w: World, c: Circles, who: Vec<u32>, from: columns.Column) {
+    let at = [g.table.find(from.shape, from.field) ?? 0 for g in w.groups]
+    for k in 0..who.len() {
+        let (j, row) = c.place(who[k])
+        if from.kind is .Int { w.groups[j].table.columns[at[j]].ints[row] = from.ints[k] } else { w.groups[j].table.columns[at[j]].floats[row] = from.floats[k] }
+    }
+}
+
+fn World.entity_at(w: World, c: Circles, i: u32) -> Entity {
+    let (g, row) = c.place(i)
+    w.groups[g].entities[row]
+}
+
+/// Keep the first `len` rows in `c`, and what the others have in `to`.
+fn settle(mut c: columns.Column, mut to: columns.Column, len: u64) {
+    if c.kind is .Int {
+        for i in len..c.ints.len() { to.ints[i] = c.ints[i] }
+        c.ints.truncate(len)
+    } else {
+        for i in len..c.floats.len() { to.floats[i] = c.floats[i] }
+        c.floats.truncate(len)
+    }
+}

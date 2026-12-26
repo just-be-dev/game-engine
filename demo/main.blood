@@ -47,7 +47,7 @@ fn start(w: Wanted, mut files: watch.Files) -> engine.Game needs { std.sys.Fs, r
     let g = engine.Game.open(w.path, [("dt", .Float(1.0 / 60.0)), ("steer_x", .Float(0.0)), ("steer_y", .Float(0.0))], mut files)?
     let r = std.rand.seeded(1)
     for _ in 0..w.walkers {
-        let _ = g.spawn("walker", [.Float(r.range_f64(0.0, 400.0)), .Float(r.range_f64(0.0, 300.0)), .Float(r.range_f64(-40.0, 40.0)), .Float(r.range_f64(-40.0, 40.0))])?
+        let _ = g.spawn("walker", [.Float(r.range_f64(0.0, 400.0)), .Float(r.range_f64(0.0, 300.0)), .Float(r.range_f64(-15.0, 15.0)), .Float(r.range_f64(-15.0, 15.0))])?
     }
     // After the others, so it's drawn on top.
     let _ = g.spawn("player", [])?
@@ -61,15 +61,22 @@ fn run(w: Wanted) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.ta
         return 1
     } }
     if w.timed {
+        let ticks = if w.seconds == 0 { 300 } else { w.seconds * 60 }
         let took: Vec<u64> = []
-        for _ in 0..301 {
+        let each: Vec<Vec<u64>> = [[] for _ in g.systems]
+        for _ in 0..ticks {
             g.tick()
             took.push(g.took_ns)
+            for i in 0..each.len() { each[i].push(g.systems[i].took_ns) }
         }
         // A rule that failed takes no time, so say so.
         tell(mut g)
         took.sort()
-        std.sys.Stdio.write_out("${w.walkers} walkers, ${g.systems.len()} systems: a tick takes ${took[150] / 1000} us\n")?
+        std.sys.Stdio.write_out("${w.walkers} walkers, ${g.systems.len()} systems: a tick takes ${took[ticks / 2] / 1000} us, and the longest took ${took[ticks - 1] / 1000}\n")?
+        for i in 0..each.len() {
+            each[i].sort()
+            std.sys.Stdio.write_out("  ${g.systems[i].name}: ${each[i][ticks / 2] / 1000} us\n")?
+        }
         if window.time_drawing(g, WORLD) is .Some(us) { std.sys.Stdio.write_out("drawing a frame takes $us us, the graphics card included\n")? }
         return 0
     }

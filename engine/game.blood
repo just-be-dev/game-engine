@@ -1,16 +1,28 @@
 /// A game that runs: its world, and the script with its rules.
 ///
 /// The script's types are the components. A `pub` function that takes components is a system and runs in every tick, in the
-/// order of the script. One that takes none makes something new (`Game.spawn`). A function without parameters that gives one
-/// component says what a field of it starts with when it's added to things that are there already.
+/// order of the script. One that also takes `other: { h: Health }` runs for each thing that touches another (`touch.blood`), and has the
+/// other's components in there. A function that takes no components and gives some makes something new (`Game.spawn`). One without
+/// parameters that gives one component says what a field of it starts with when it's added to things that are there already.
+///
+/// A system can change who is there, through the operations of the script's own `effect World`. `World.Despawn` takes the thing out that
+/// the system runs for, and `World.Spark(x, y)` makes what `fn spark(x: Float, y: Float)` gives. Both happen when the system is
+/// done with everything, so a system that fails changes nothing at all.
 namespace engine
 
 pub struct System {
     pub name: str
     /// Why it stopped. Empty while it runs.
     pub paused: str
+    /// How long it took in the last tick.
+    pub took_ns: u64 = 0
     function: u64
+    /// The components of the thing that it runs for.
     needs: Vec<str>
+    /// Those of what that touches, if it runs for things that touch.
+    others: Vec<str>
+    /// It takes no components, so it runs once.
+    once: bool
     /// The inputs that it takes, in order.
     inputs: Vec<str>
 }
@@ -26,8 +38,18 @@ pub struct Game {
     /// What the player of the engine should know, since the last `take_notes`.
     notes: Vec<str>
     script: columns.Script
+    /// By the operations of the script.
+    wishes: Vec<Wish>
     inputs: Vec<(str, columns.Value)>
+    /// The things that can touch, until something moves.
+    circles: Option<Circles> = .None
+    /// The systems whose author knows that it's too crowded for them.
+    crowded: Vec<str> = []
 }
+
+/// What an operation of `World` does: what the script's function makes.
+@derive(Copy)
+enum Wish { Despawn, Make(u64) }
 
 /// Why a script can't be this game's.
 pub struct Refused { pub why: str }
@@ -38,7 +60,8 @@ pub struct NotMade { pub why: str }
 /// A game with an empty world. `inputs` are the values that a system can take beside its components, by name, such as `dt`.
 pub fn Game.new(move script: columns.Script, move inputs: Vec<(str, columns.Value)>) -> Game fails { Refused } {
     let systems = systems_of(script, inputs)?
-    let g = Game { world: World {}, systems: move systems, ticks: 0, notes: [], script: move script, inputs: move inputs }
+    let wishes = wishes_of(script)?
+    let g = Game { world: World {}, systems: move systems, ticks: 0, notes: [], script: move script, wishes: move wishes, inputs: move inputs }
     g.say_slow()
     g
 }
@@ -47,19 +70,76 @@ fn systems_of(s: columns.Script, inputs: Vec<(str, columns.Value)>) -> Vec<Syste
     let out: Vec<System> = []
     for i in 0..s.functions.len() {
         let f = s.functions[i]
-        if !f.public || f.takes().is_empty() { continue }
+        if !f.public || f.takes().is_empty() && f.asks.is_empty() { continue }
+        for e in f.asks { if e != "World" { fail Refused { why: "${f.name} asks for something of $e, and the engine has only `World`" } } }
         let taken: Vec<str> = []
         for p in f.params {
             let .Argument(kind) = p.takes else { continue }
             if !inputs.any({ x => x.0 == p.name && x.1.kind() == kind }) { fail Refused { why: "${f.name} takes `${p.name}: ${written(kind)}`, and the engine has ${std.text.join(["${x.0}: ${written(x.1.kind())}" for x in inputs], ", ")}" } }
             taken.push(p.name.clone())
         }
-        let needs = f.takes()
+        let needs: Vec<str> = []
+        let others: Vec<str> = []
+        for p in f.params {
+            match p.takes {
+                .Row(c) => needs.push(c.clone())
+                .Records { of, .. } => {
+                    if !others.is_empty() { fail Refused { why: "${f.name} takes the components of two others, and it runs for one that is touched at a time" } }
+                    for x in of { others.push(x.1.clone()) }
+                }
+                .Argument(_) => {}
+            }
+        }
         for g in f.gives { if !needs.contains(g) { needs.push(g.clone()) } }
-        out.push(System { name: f.name.clone(), paused: "", function: i, needs: move needs, inputs: move taken })
+        let once = needs.is_empty() && others.is_empty()
+        if once && !f.gives.is_empty() { fail Refused { why: "${f.name} takes no components, so it can't both make something and ask for something" } }
+        if !others.is_empty() {
+            if !has_float(s, "Position", "x") || !has_float(s, "Position", "y") || !has_float(s, "Body", "radius") { fail Refused { why: "${f.name} runs for things that touch, so the script needs `type Position = { x: Float, y: Float }` and `type Body = { radius: Float }`" } }
+            for c in ["Position", "Body"] {
+                if !needs.contains(c) { needs.push(c.clone()) }
+                if !others.contains(c) { others.push(c.clone()) }
+            }
+        }
+        out.push(System { name: f.name.clone(), paused: "", function: i, needs: move needs, others: move others, once, inputs: move taken })
     }
     // A system that silently never runs would be hard to find.
     for x in s.others { if x.public { fail Refused { why: "${x.name} is `pub`, and can't be a system: ${x.why}" } } }
+    out
+}
+
+fn has_float(s: columns.Script, shape: str, field: str) -> bool { s.shape(shape) is .Some(i) && s.shapes[i].fields.any({ f => f.name == field && f.kind is .Float }) }
+
+/// What each operation of the script does here.
+fn wishes_of(s: columns.Script) -> Vec<Wish> fails { Refused } {
+    let out: Vec<Wish> = []
+    for o in s.operations {
+        if o.effect != "World" || o.name == "Despawn" && o.params.is_empty() {
+            // Another effect's is asked for by no system.
+            out.push(.Despawn)
+            continue
+        }
+        let name = maker_of(o.name)
+        let kinds = [p.1 for p in o.params]
+        let .Some(f) = s.functions.find_index({ f => f.name == name && f.takes().is_empty() && f.asks.is_empty() && !f.gives.is_empty() && f.arguments() == kinds }) else {
+            fail Refused { why: "World.${o.name} makes what `fn $name(${std.text.join([written(k) for k in kinds], ", ")})` gives, and the script has no such function that gives components" }
+        }
+        out.push(.Make(f))
+    }
+    out
+}
+
+const LARGE: str = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+const SMALL: str = "abcdefghijklmnopqrstuvwxyz"
+
+/// `big_spark` for `BigSpark`.
+fn maker_of(operation: str) -> str {
+    let out: str = ""
+    for i in 0..operation.len() {
+        let one = operation[i..i + 1]
+        let capital = (try LARGE.find(one)).ok()
+        if capital.is_some() && i > 0 { out.push("_") }
+        out.push(if capital is .Some(n) { SMALL[n..n + 1] } else { one })
+    }
     out
 }
 
@@ -91,37 +171,21 @@ pub fn Game.set(mut g: Game, name: str, v: columns.Value) { for x in mut g.input
 pub fn Game.spawn(mut g: Game, name: str, arguments: [columns.Value]) -> Entity needs { rt.Code } fails { NotMade } {
     let .Some(f) = g.script.function(name) else { fail NotMade { why: "the script has no $name that gives components" } }
     let one = g.script.make(f, arguments) catch { e => fail NotMade { why: e.message() } }
-    let components = g.script.functions[f].gives.clone()
-    g.world.add(one, components)
+    g.circles = .None
+    g.world.add(one, g.script.functions[f].gives) ?? { fail NotMade { why: "$name gives nothing" } }
 }
 
 /// Run every system once.
 pub fn Game.tick(mut g: Game) needs { rt.Code } {
     let before = std.perf.now_ns()
-    for i in 0..g.systems.len() { if g.systems[i].paused == "" { g.run(i) } }
+    // The host may have moved something.
+    g.circles = .None
+    for i in 0..g.systems.len() {
+        let start = std.perf.now_ns()
+        if g.systems[i].paused == "" { g.run(i) }
+        g.systems[i].took_ns = std.perf.now_ns() - start
+    }
     g.ticks += 1
     g.took_ns = std.perf.now_ns() - before
 }
 
-/// Run a system on every group that has its components. If it fails for one entity, it changes none and pauses until the script changes.
-fn Game.run(mut g: Game, i: u64) needs { rt.Code } {
-    let arguments: Vec<columns.Value> = []
-    for name in g.systems[i].inputs { for x in g.inputs { if x.0 == name { arguments.push(x.1) } } }
-    let done: Vec<(u64, columns.Written)> = []
-    for j in 0..g.world.groups.len() {
-        let has = g.systems[i].needs.all({ c => g.world.groups[j].components.contains(c) })
-        if !has { continue }
-        match move (try g.script.compute(g.systems[i].function, mut g.world.groups[j].table, arguments)) {
-            .Ok(w) => done.push((j, move w))
-            .Err(e) => {
-                g.systems[i].paused = e.why.clone()
-                g.notes.push("${g.systems[i].name} is paused, and nothing it did in this tick counts: ${e.why}")
-                return
-            }
-        }
-    }
-    for x in move done {
-        let (j, w) = move x
-        g.world.groups[j].table.keep(move w)
-    }
-}
