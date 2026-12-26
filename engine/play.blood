@@ -1,0 +1,67 @@
+/// The loop: a tick for every frame, and new versions of the script as soon as they're saved.
+namespace engine
+
+/// A script that was saved, checked: ready, or why it isn't.
+enum Saved { Ready(columns.Script), Broken(str) }
+
+pub const FRAME_NS: u64 = 16_666_667
+
+/// Start the game in the file `path`. `files` gets what was read, for `play`.
+pub fn Game.open(path: str, move inputs: Vec<(str, columns.Value)>, mut files: watch.Files) -> Game needs { std.sys.Fs } fails { Refused } {
+    let s = columns.Script.open(path, mut files) catch { e => fail Refused { why: e.message() } }
+    Game.new(move s, move inputs)?
+}
+
+/// Tick 60 times a second until `frame`, which is called after each tick, gives false.
+///
+/// The files are watched and checked beside the game, so a frame only waits for the change from one script to the other.
+pub fn play(mut g: Game, path: str, move files: watch.Files, frame: |mut Game| -> bool) needs { std.sys.Fs, std.sys.Clock, std.tasks.Tasks, rt.Code } {
+    let saved: std.sync.Channel<Saved> = std.sync.Channel.new(1)
+    let over: std.sync.Atomic<bool> = std.sync.Atomic.new(false)
+    // A thread is handed what it owns through a channel.
+    let first: std.sync.Channel<watch.Files> = std.sync.Channel.new(1)
+    let _ = first.try_send(move files)
+    scope {
+        let watcher = fork { look_for_changes(path, first, saved, over) }
+        let due = std.perf.now_ns()
+        loop {
+            if saved.try_recv().ok() is .Some(x) { g.take(move x) }
+            g.tick()
+            if !frame(mut g) { break }
+            due += FRAME_NS
+            let now = std.perf.now_ns()
+            if now < due { std.time.sleep(std.time.nanos(due - now)) } else { due = now }
+        }
+        over.store(true, .Release)
+        std.sync.Channel.close(saved)
+        let _ = std.tasks.Task.join(move watcher)
+    }
+    std.sync.Channel.release(move saved)
+    std.sync.Channel.release(move first)
+}
+
+fn Game.take(mut g: Game, move x: Saved) needs { rt.Code } {
+    match move x {
+        .Ready(s) => {
+            g.update(move s) catch { e => {
+                g.notes.push("the old rules go on: ${e.why}")
+                return
+            } }
+            g.notes.push("new rules")
+        }
+        .Broken(why) => g.notes.push("the old rules go on: $why")
+    }
+}
+
+fn look_for_changes(path: str, first: std.sync.Channel<watch.Files>, saved: std.sync.Channel<Saved>, over: std.sync.Atomic<bool>) needs { std.sys.Fs, std.sys.Clock } {
+    let files = first.recv() ?? { return }
+    while !over.load(.Acquire) {
+        if files.changed() {
+            files = watch.Files.new()
+            let x: Saved = match move (try columns.Script.open(path, mut files)) { .Ok(s) => .Ready(move s), .Err(e) => .Broken(e.message()) }
+            // Fails only once the game is over.
+            let _ = saved.send(move x)
+        }
+        std.time.sleep(std.time.millis(10))
+    }
+}

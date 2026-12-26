@@ -1,0 +1,6 @@
+Package {
+    name: "engine"
+    ffi: Ffi {}
+    // `allow_ffi` is for the machine code that Telos can make of a script.
+    deps: [Dep { name: "telos", source: .Path { path: "../telos/blood" }, allow_ffi: true }]
+}

@@ -1,0 +1,4 @@
+[submodule "telos"]
+	path = telos
+	url = https://github.com/just-be-dev/telos
+	shallow = true

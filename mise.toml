@@ -1,0 +1,26 @@
+# `mise tasks` lists what there is to run. Blood is pinned to the version that Telos uses.
+[settings]
+experimental = true
+
+[tools."http:blood"]
+version = "0.0.20"
+os = ["linux", "macos"]
+
+[tools."http:blood".platforms]
+linux-x64 = { url = "https://github.com/anomalyco/blood/releases/download/v{{version}}/blood-{{version}}-linux-x86_64.tar.gz", checksum = "sha256:84c56ebaf9043debfb346ecb1e1463bfe58f95ad533884f2b26b890d7d7d91c7" }
+linux-arm64 = { url = "https://github.com/anomalyco/blood/releases/download/v{{version}}/blood-{{version}}-linux-arm64.tar.gz", checksum = "sha256:0a743a752bc9577bb88f3b4a73ca159025f5397d893754c868adaec1799b280c" }
+macos-arm64 = { url = "https://github.com/anomalyco/blood/releases/download/v{{version}}/blood-{{version}}-macos-arm64.tar.gz", checksum = "sha256:37dc883a2d77a5331526331da3afc10ed796ebaae739c5d676e05614f3cd4d92" }
+
+[tasks.build]
+description = "Build the demo into out/demo"
+run = ["git submodule update --init", "blood pkg fetch", "mkdir -p out", "blood build demo.main -o out/demo"]
+
+[tasks.demo]
+description = "Run the demo on demo/rules.telos. Edit that file while it runs"
+depends = ["build"]
+raw = true
+run = "out/demo demo/rules.telos"
+
+[tasks.test]
+description = "Check everything and run the tests"
+run = ["git submodule update --init", "blood pkg fetch", "blood check engine demo", "blood test engine"]

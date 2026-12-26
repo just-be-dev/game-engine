@@ -1,0 +1,40 @@
+// The rules of the demo. Change them while it runs, and save.
+
+type Position = { x: Float, y: Float }
+
+type Velocity = { x: Float, y: Float }
+
+type Health = { hp: Float, poison: Float }
+
+/// What somebody new has, and what a field that you add starts with.
+fn new_health() -> Health {
+    { hp: 100.0, poison: 1.0 }
+}
+
+/// Somebody at a place, going somewhere.
+pub fn walker(x: Float, y: Float, dx: Float, dy: Float) -> (Position, Velocity, Health) {
+    ({ x, y }, { x: dx, y: dy }, new_health())
+}
+
+pub fn drift(p: Position, v: Velocity, dt: Float) -> Position {
+    { x: p.x + v.x * dt, y: p.y + v.y * dt }
+}
+
+/// Turn back at the edges of the field.
+pub fn bounce(p: Position, v: Velocity) -> Velocity {
+    { x: inward(p.x, v.x, 400.0), y: inward(p.y, v.y, 300.0) }
+}
+
+fn inward(at: Float, speed: Float, size: Float) -> Float {
+    match {
+        at < 0.0 && speed < 0.0 || at > size && speed > 0.0 => 0.0 - speed
+        _ => speed
+    }
+}
+
+pub fn sicken(h: Health, dt: Float) -> Health {
+    match {
+        h.hp > 0.0 => { ..h, hp: h.hp - h.poison * dt }
+        _ => h
+    }
+}

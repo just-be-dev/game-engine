@@ -1,0 +1,256 @@
+/// The world, and what happens to it when the script changes.
+namespace engine
+
+const RULES: str = "type Position = { x: Float, y: Float }
+
+type Velocity = { x: Float, y: Float }
+
+type Health = { hp: Float, poison: Float }
+
+fn new_health() -> Health {
+    { hp: 100.0, poison: 1.0 }
+}
+
+pub fn walker(x: Float, y: Float) -> (Position, Velocity, Health) {
+    ({ x, y }, { x: 1.0, y: 2.0 }, new_health())
+}
+
+pub fn post(x: Float) -> Position {
+    { x, y: 0.0 }
+}
+
+pub fn drift(p: Position, v: Velocity, dt: Float) -> Position {
+    { x: p.x + v.x * dt, y: p.y + v.y * dt }
+}
+
+pub fn sicken(h: Health, dt: Float) -> Health {
+    match {
+        h.hp > 0.0 => { ..h, hp: h.hp - h.poison * dt }
+        _ => h
+    }
+}
+"
+
+/// `RULES` with every `was` replaced.
+fn changed(changes: Vec<(str, str)>) -> str {
+    let text = RULES.clone()
+    for c in changes {
+        assert text.contains(c.0)
+        text = text.replace(c.0, c.1)
+    }
+    text
+}
+
+fn script(text: str) -> columns.Script fails { bound.LoadError } { columns.Script.of_text("rules", text)? }
+
+fn game(text: str) -> Game fails { bound.LoadError, Refused } { Game.new(script(text)?, [("dt", .Float(0.5))])? }
+
+/// Every value in the world, for telling whether anything moved.
+fn values(w: World) -> Vec<str> {
+    let out: Vec<str> = []
+    for g in w.groups { for c in g.table.columns { for row in 0..g.table.len { out.push("${c.shape}.${c.field} ${shown(c.get(row))}") } } }
+    out
+}
+
+fn float(w: World, e: Entity, component: str, field: str) -> f64 { if w.get(e, component, field) is .Some(.Float(x)) { x } else { std.f64.NAN } }
+
+const ARMOR: [(str, str); 3] = [("poison: Float }", "poison: Float, armor: Float }"), ("poison: 1.0 }", "poison: 1.0, armor: 0.25 }"), ("h.poison * dt", "h.poison * (1.0 - h.armor) * dt")]
+
+test "systems run on what has their components" {
+    provide { rt.Code.None } {
+        let g = game(RULES)?
+        let a = g.spawn("walker", [.Float(1.0), .Float(2.0)])?
+        let b = g.spawn("post", [.Float(7.0)])?
+        g.tick()
+        assert float(g.world, a, "Position", "x") == 1.5 && float(g.world, a, "Position", "y") == 3.0 && float(g.world, a, "Health", "hp") == 99.5
+        assert float(g.world, b, "Position", "x") == 7.0
+        assert g.world.get(b, "Health", "hp") is .None
+        assert g.world.len() == 2 && g.ticks == 1 && g.take_notes().is_empty()
+    }
+}
+
+test "somebody who is gone stays gone" {
+    provide { rt.Code.None } {
+        let g = game(RULES)?
+        let all: Vec<Entity> = []
+        for i in 0..5 { all.push(g.spawn("walker", [.Float(i.to_f64()), .Float(0.0)])?) }
+        assert g.world.remove(all[1]) && !g.world.remove(all[1])
+        // The last one moved to the row that was free, and is still found.
+        for i in [0u64, 2, 3, 4] { assert float(g.world, all[i], "Position", "x") == i.to_f64() }
+        let next = g.spawn("walker", [.Float(9.0), .Float(0.0)])?
+        assert g.world.find(all[1]).is_none() && float(g.world, next, "Position", "x") == 9.0 && g.world.len() == 5
+        assert g.world.set(next, "Position", "x", .Float(8.0)) && !g.world.set(next, "Position", "x", .Int(8)) && !g.world.set(all[1], "Position", "x", .Float(8.0))
+        assert float(g.world, next, "Position", "x") == 8.0
+    }
+}
+
+test "edit 1: a rule changes and nothing in the world does" {
+    provide { rt.Code.None } {
+        let g = game(RULES)?
+        let last = g.spawn("walker", [.Float(0.0), .Float(0.0)])?
+        for i in 1..1000 { last = g.spawn("walker", [.Float(i.to_f64()), .Float(0.0)])? }
+        g.tick()
+        let before = values(g.world)
+        g.update(script(changed([("p.x + v.x * dt", "p.x + v.x * dt * 100.0")]))?)?
+        assert values(g.world) == before && g.take_notes().is_empty()
+        g.tick()
+        assert float(g.world, last, "Position", "x") == 999.0 + 0.5 + 50.0 && g.ticks == 2
+    }
+}
+
+test "edit 2: a script that doesn't check never gets to the game" {
+    let .Err(e) = (try script(changed([("h.poison * dt", "h.posion * dt")]))) else { assert false; return }
+    assert e.message().contains("has no field posion") && e.message().starts_with("rules.telos:")
+}
+
+test "edit 3: a new field starts with what the script says" {
+    provide { rt.Code.None } {
+        let g = game(RULES)?
+        let a = g.spawn("walker", [.Float(3.0), .Float(4.0)])?
+        g.tick()
+        g.update(script(changed(ARMOR[..].to_vec()))?)?
+        assert g.take_notes() == ["Health.armor is new: 0.25 everywhere, from new_health"]
+        assert float(g.world, a, "Health", "armor") == 0.25 && float(g.world, a, "Health", "hp") == 99.5 && float(g.world, a, "Position", "x") == 3.5
+        g.tick()
+        assert float(g.world, a, "Health", "hp") == 99.5 - 0.375
+        // Somebody new has it as well, in the same group.
+        let b = g.spawn("walker", [.Float(0.0), .Float(0.0)])?
+        assert g.world.groups.len() == 1 && float(g.world, b, "Health", "armor") == 0.25
+    }
+}
+
+test "edit 4: a rule that fails pauses, and the others go on" {
+    provide { rt.Code.None } {
+        let g = game(RULES)?
+        let a = g.spawn("walker", [.Float(0.0), .Float(0.0)])?
+        let b = g.spawn("walker", [.Float(0.0), .Float(0.0)])?
+        let _ = g.world.set(b, "Health", "poison", .Float(0.0))
+        g.update(script(changed([("h.poison * dt", "1.0 / h.poison * dt")]))?)?
+        g.tick()
+        g.tick()
+        // It would have worked for the first one, and still changed neither.
+        assert float(g.world, a, "Health", "hp") == 100.0 && float(g.world, b, "Health", "hp") == 100.0
+        assert float(g.world, a, "Position", "x") == 1.0
+        assert g.systems[1].name == "sicken" && g.systems[1].paused.contains("Division by zero")
+        let notes = g.take_notes()
+        assert notes.len() == 1 && notes[0].starts_with("sicken is paused, and nothing it did in this tick counts: rules.telos:25:")
+        // The next version starts it again.
+        g.update(script(RULES)?)?
+        g.tick()
+        assert g.systems[1].paused == "" && float(g.world, a, "Health", "hp") == 99.5
+    }
+}
+
+test "edit 5: a field goes, and comes back with its values" {
+    provide { rt.Code.None } {
+        let g = game(RULES)?
+        let a = g.spawn("walker", [.Float(0.0), .Float(0.0)])?
+        let b = g.spawn("walker", [.Float(0.0), .Float(0.0)])?
+        let _ = g.world.set(b, "Health", "poison", .Float(9.0))
+        g.update(script(changed([(", poison: Float }", " }"), (", poison: 1.0 }", " }"), ("h.poison * dt", "dt")]))?)?
+        assert g.take_notes() == ["Health.poison is gone, and its values are kept in case it comes back"]
+        assert g.world.get(b, "Health", "poison") is .None
+        // Rows move meanwhile.
+        assert g.world.remove(a)
+        let c = g.spawn("walker", [.Float(0.0), .Float(0.0)])?
+        g.update(script(RULES)?)?
+        assert g.take_notes() == ["Health.poison is back, with the values that it had"]
+        assert float(g.world, b, "Health", "poison") == 9.0 && float(g.world, c, "Health", "poison") == 1.0
+    }
+}
+
+test "a component goes and comes back" {
+    provide { rt.Code.None } {
+        let g = game(RULES)?
+        let a = g.spawn("walker", [.Float(0.0), .Float(0.0)])?
+        g.tick()
+        let without = "type Position = { x: Float, y: Float }\n\npub fn rise(p: Position, dt: Float) -> Position {\n    { ..p, y: p.y + dt }\n}\n"
+        g.update(script(without)?)?
+        assert g.take_notes() == ["Velocity is gone, and its values are kept in case it comes back", "Health is gone, and its values are kept in case it comes back"]
+        g.tick()
+        assert float(g.world, a, "Position", "y") == 1.5
+        g.update(script(RULES)?)?
+        g.tick()
+        assert float(g.world, a, "Health", "hp") == 99.0 && float(g.world, a, "Position", "y") == 2.5
+    }
+}
+
+test "an Int becomes a Float" {
+    provide { rt.Code.None } {
+        let g = game("type Score = { points: Int }\npub fn player() -> Score { { points: 7 } }\npub fn count(s: Score) -> Score { { points: s.points + 1 } }")?
+        let a = g.spawn("player", [])?
+        g.tick()
+        g.update(script("type Score = { points: Float }\npub fn player() -> Score { { points: 7.0 } }\npub fn count(s: Score) -> Score { { points: s.points + 0.5 } }")?)?
+        g.tick()
+        assert float(g.world, a, "Score", "points") == 8.5
+    }
+}
+
+test "a script that asks for what the engine doesn't have" {
+    provide { rt.Code.None } {
+        let g = game(RULES)?
+        let a = g.spawn("walker", [.Float(0.0), .Float(0.0)])?
+        let .Err(e) = (try g.update(script(changed([("dt: Float", "time: Float"), ("* dt", "* time")]))?)) else { assert false; return }
+        assert e.why == "drift takes `time: Float`, and the engine has dt: Float"
+        // The old rules go on.
+        g.tick()
+        assert float(g.world, a, "Position", "x") == 0.5
+        let .Err(e) = (try g.update(script("type A = { n: Int }\npub fn twice(a: A, b: A) -> A { a }")?)) else { assert false; return }
+        assert e.why == "twice is `pub`, and can't be a system: it takes A twice, and a row has one"
+    }
+}
+
+/// The five edits as an author makes them: saved to the file of a game that is running.
+test "five saves while it runs" {
+    provide { std.sys.Host } { provide { std.tasks.PoolTasks, rt.Code.None } {
+        let dir = std.r#test.TempDir.with_prefix("game-engine")?
+        let why = try {
+            five_saves("${dir.path()}/rules.telos")?
+            ""
+        } catch {
+            Refused { why } | NotMade { why } => why.clone()
+            std.sys.IoError { .. } => "a file can't be written"
+        }
+        dir.close()?
+        assert why == ""
+    } }
+}
+
+fn five_saves(path: str) needs { std.sys.Fs, std.sys.Clock, std.tasks.Tasks, rt.Code } fails { Refused, NotMade, std.sys.IoError } {
+    std.sys.write_text(path, RULES)?
+    let files = watch.Files.new()
+    let g = Game.open(path, [("dt", .Float(0.5))], mut files)?
+    let first = g.spawn("walker", [.Float(0.0), .Float(0.0)])?
+    for _ in 1..2000 { let _ = g.spawn("walker", [.Float(0.0), .Float(0.0)])? }
+    let saves: Vec<str> = [
+        changed([("p.x + v.x * dt", "p.x + v.x * dt * 2.0")])
+        changed([("h.poison * dt", "h.posion * dt")])
+        changed(ARMOR[..].to_vec())
+        changed([("h.poison * dt", "h.poison / 0.0")])
+        RULES.clone()
+    ]
+    let told: Vec<str> = []
+    let save: u64 = 0
+    // What each save has to bring about before the next.
+    let signs = ["new rules", "has no field posion", "Health.armor is new", "sicken is paused", "new rules"]
+    let waiting = false
+    play(mut g, path, move files) { mut g => {
+        if !waiting && save < 5 {
+            let _ = try std.sys.write_text(path, saves[save])
+            waiting = true
+        }
+        for n in g.take_notes() {
+            if waiting && n.contains(signs[save]) {
+                save += 1
+                waiting = false
+            }
+            told.push(n.clone())
+        }
+        (save < 5 || waiting) && g.ticks < 1200
+    } }
+    if save < 5 { dbg(std.text.join(told, "\n")) }
+    assert save == 5 && g.world.len() == 2000
+    // It moved in every tick, whatever was being saved.
+    assert float(g.world, first, "Position", "y") == g.ticks.to_f64()
+    assert g.systems.all({ s => s.paused == "" })
+}

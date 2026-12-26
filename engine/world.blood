@@ -1,0 +1,93 @@
+/// Where everything in a game is kept: a column for each field of its components.
+namespace engine
+
+/// Something in the game. Once it's gone it stays gone, also when something else takes its slot.
+@derive(Copy, Eq)
+pub struct Entity { slot: u32, turn: u32 }
+
+/// The entities with the same components, a row for each.
+pub struct Group {
+    /// The components, by the names of their types in the script.
+    pub components: Vec<str>
+    pub table: columns.Table
+    pub entities: Vec<Entity>
+    /// Fields that the script no longer has, in case they come back.
+    shelf: Vec<Shelved> = []
+}
+
+/// A column that nothing uses, with what a new row gets in it.
+struct Shelved { column: columns.Column, start: columns.Value }
+
+/// Where an entity is, if `turn` is the entity's.
+@derive(Copy)
+struct Slot { turn: u32, group: u32 = 0, row: u64 = 0, used: bool = false }
+
+pub struct World {
+    pub groups: Vec<Group> = []
+    slots: Vec<Slot> = []
+    free: Vec<u32> = []
+}
+
+fn same_components(a: Vec<str>, b: Vec<str>) -> bool { a.len() == b.len() && a.all({ x => b.contains(x) }) }
+
+/// Add an entity with the components in `one`, a table of one row.
+fn World.add(mut w: World, one: columns.Table, components: Vec<str>) -> Entity {
+    let g = w.groups.find_index({ g => same_components(g.components, components) }) ?? w.groups.len()
+    if g == w.groups.len() {
+        let empty: Vec<columns.Column> = [columns.Column { shape: c.shape.clone(), field: c.field.clone(), kind: c.kind, floats: [], ints: [] } for c in one.columns]
+        w.groups.push(Group { components: components.clone(), table: columns.Table { columns: move empty }, entities: [] })
+    }
+    let slot = (try w.free.pop()).ok() ?? w.slots.len().to_u32()
+    if slot.to_u64() == w.slots.len() { w.slots.push(Slot { turn: 0 }) }
+    let e = Entity { slot, turn: w.slots[slot.to_u64()].turn }
+    w.slots[slot.to_u64()] = Slot { turn: e.turn, group: g.to_u32(), row: w.groups[g].table.len, used: true }
+    w.groups[g].table.push_from(one, 0)
+    w.groups[g].entities.push(e)
+    for s in mut w.groups[g].shelf { s.column.push(s.start) }
+    e
+}
+
+/// Its group and its row there.
+pub fn World.find(w: World, e: Entity) -> Option<(u64, u64)> {
+    let i = e.slot.to_u64()
+    if i >= w.slots.len() || !w.slots[i].used || w.slots[i].turn != e.turn { return .None }
+    .Some((w.slots[i].group.to_u64(), w.slots[i].row))
+}
+
+/// Take an entity out. False if it was gone already.
+pub fn World.remove(mut w: World, e: Entity) -> bool {
+    let .Some((g, row)) = w.find(e) else { return false }
+    let last = w.groups[g].entities[w.groups[g].entities.len() - 1]
+    w.groups[g].table.drop_row(row)
+    for s in mut w.groups[g].shelf { s.column.drop_row(row) }
+    // The last entity of the group is where this one was.
+    w.groups[g].entities[row] = last
+    w.groups[g].entities.truncate(w.groups[g].entities.len() - 1)
+    w.slots[last.slot.to_u64()].row = row
+    w.slots[e.slot.to_u64()] = Slot { turn: e.turn.wrapping_add(1) }
+    w.free.push(e.slot)
+    true
+}
+
+/// How many entities there are.
+pub fn World.len(w: World) -> u64 {
+    let n: u64 = 0
+    for g in w.groups { n += g.entities.len() }
+    n
+}
+
+/// A field of an entity, `at.x` for one in a record in a record.
+pub fn World.get(w: World, e: Entity, component: str, field: str) -> Option<columns.Value> {
+    let .Some((g, row)) = w.find(e) else { return .None }
+    let .Some(c) = w.groups[g].table.find(component, field) else { return .None }
+    .Some(w.groups[g].table.columns[c].get(row))
+}
+
+/// Change a field of an entity. False if there is no such field, or it holds something else.
+pub fn World.set(mut w: World, e: Entity, component: str, field: str, v: columns.Value) -> bool {
+    let .Some((g, row)) = w.find(e) else { return false }
+    let .Some(c) = w.groups[g].table.find(component, field) else { return false }
+    if !(w.groups[g].table.columns[c].kind == v.kind()) { return false }
+    w.groups[g].table.columns[c].set(row, v)
+    true
+}
