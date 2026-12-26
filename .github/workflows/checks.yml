@@ -85,7 +85,35 @@ jobs:
             out/swarm.png
       - if: runner.os == 'macOS'
         run: |
-          (sleep 3; osascript -e 'tell application "System Events" to get {name, frontmost} of every process whose background only is false'; osascript -e 'tell application "System Events" to set frontmost of (first process whose name is "play") to true'; osascript -e 'tell application "System Events" to get name of first process whose frontmost is true';
-          for i in 1 2; do osascript -e 'tell application "System Events" to key code 49'; sleep 1; done; for i in 1 2 3; do for k in 124 125 123 126; do osascript -e "tell application \"System Events\" to key down $k" -e 'delay 0.4' -e "tell application \"System Events\" to key up $k"; done; done; screencapture -x out/whole.png) 2>&1 | sed 's/^/KEYS /' &
-          out/play --numbers --picture out/keys.png games/swarm 12
+          cat > out/t.c <<'EOF'
+          #include <stdio.h>
+          #include <time.h>
+          #include <unistd.h>
+          #include <pthread.h>
+          #include <pthread/qos.h>
+          #include <mach/mach_time.h>
+          static double now(void) { return clock_gettime_nsec_np(CLOCK_UPTIME_RAW) / 1e6; }
+          static void go(const char *what, long ns, int busy) {
+              double all = 0, most = 0;
+              for (int i = 0; i < 100; i++) {
+                  double a = now();
+                  struct timespec t = {0, ns}; nanosleep(&t, 0);
+                  double b = now() - a; all += b; if (b > most) most = b;
+                  a = now(); while (now() - a < busy) {}
+              }
+              printf("SLEEP %s %ld us, busy %d ms: %.1f ms, most %.1f\n", what, ns / 1000, busy, all / 100, most);
+          }
+          int main(void) {
+              go("plain", 1000000, 0); go("plain", 10000000, 0); go("plain", 10000000, 5);
+              pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0);
+              go("qos", 1000000, 0); go("qos", 10000000, 0); go("qos", 10000000, 5);
+          }
+          EOF
+          cc -O1 out/t.c -o out/t && out/t && out/t
+      - if: runner.os == 'macOS'
+        run: |
+          (sleep 2; e() { osascript -e "tell application \"System Events\" to $1"; }; e 'get name of every process whose visible is true'; e 'get name of first process whose frontmost is true'; e 'set frontmost of (first process whose name is "play") to true'; e 'get name of first process whose frontmost is true';
+          for i in 1 2; do e 'key code 49'; sleep 1; done; for i in 1 2; do for k in 124 125 123 126; do osascript -e "tell application \"System Events\" to key down $k" -e 'delay 0.4' -e "tell application \"System Events\" to key up $k"; done; done; screencapture -x out/whole.png) 2>&1 | sed 's/^/KEYS /' &
+          out/play --numbers --picture out/keys.png games/swarm 15
+          wait
           for f in window swarm keys whole; do sips -Z 700 -s format jpeg out/$f.png --out out/$f.jpg > /dev/null; echo "PICTURE $f"; base64 -b 200 -i out/$f.jpg; echo ERUTCIP; done

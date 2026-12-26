@@ -2,9 +2,9 @@
 
 A game engine with a core in [Blood](https://github.com/anomalyco/blood) and game code in [Telos](https://github.com/just-be-dev/telos). You change the rules while the game runs, save, and the next frame uses them. The game doesn't stop.
 
-![100,000 dots in a window. A green wave of poison moves to the right through the white ones, with red ones and sparks behind it, and a blue one leaves a trail of sparks](images/walkers.jpg)
+![A small blue ship in the middle of a dark field, with yellow and orange stars coming at it from all sides, and the time at the top left](images/swarm.png)
 
-It's early. What's here is the core (entities, components, systems, collisions and live reload), and a window that draws dots and reads the keyboard. There's no sound, no gamepad and no pictures yet.
+It's early. There's enough for small 2D games: things that move and touch, pictures, sounds, words on the screen, the keyboard and gamepads. There are no levels, no camera and no music yet.
 
 ## Try it
 
@@ -13,30 +13,39 @@ You need a Mac with Apple silicon, Xcode's command line tools (16.3 or newer) an
 ```sh
 git clone --recurse-submodules https://github.com/just-be-dev/game-engine
 cd game-engine
-mise run demo
+mise run play
 ```
 
-That opens a window with 100,000 walkers. The ones at the left edge are poisoned (green), and whoever they touch gets poisoned too. When one dies, it leaves two sparks and a new walker takes its place. Steer the blue one with the arrow keys or WASD, and whatever it touches bursts.
+The first time takes a few minutes. Then you're playing Swarm: they come after you, and there are more and more of them. Press space to start, and steer with the arrow keys, WASD or a gamepad.
 
-Then open `demo/rules.telos` in your editor while it's going, change something, and save:
+While you play, open `games/swarm/rules.telos` in your editor, change something, and save:
 
-- In `pop`, add `World.Spark(p.x, p.y, 0.0, 60.0)` above `burst(p, v)`. Everything you touch leaves another spark.
-- In `infect`, change `other.h.poison > h.poison` to `other.h.poison < h.poison`. Now touching someone healthy cures you, and the green goes away.
-- In `look`, change the last `blue: healthy` to `blue: 0.1` and everyone turns yellow at once.
+- In `chaser`, change `turn: 2.5` to `turn: 0.8`. The next ones can't turn as sharply, so you can trick them.
+- In `spread`, change both `0.8` to `8.0`. Now they push each other away.
+- In `steer`, change `p.speed` to `p.speed * 2.0`. You're twice as fast at once.
 
 Break it on purpose too. You'll see the error in the window, and the game keeps running on the old rules.
 
 If you already have Blood 0.0.20, you don't need mise:
 
 ```sh
+sdl/build.sh
 blood pkg fetch
-mkdir -p out && blood build demo.main -o out/demo
-out/demo demo/rules.telos
+mkdir -p out && blood build play.main -o out/play
+out/play games/swarm
 ```
 
-On Linux, the window needs [a few libraries](https://github.com/anomalyco/blood/tree/main/pkg/ui#add-it-to-a-project). Without them, `out/demo --no-window demo/rules.telos` runs the same thing and prints how it goes.
+On Linux, it takes the development packages of X11 and ALSA to build, and Vulkan to run. The [checks](.github/workflows/checks.yml) have the list for Ubuntu.
+
+### 100,000 of them
+
+`mise run demo` opens a window with 100,000 walkers. The ones at the left edge are poisoned (green), and whoever they touch gets poisoned too. When one dies, it leaves two sparks and a new walker takes its place. You steer the blue one, and whatever it touches bursts. You can change `demo/rules.telos` while that runs, too.
+
+![100,000 dots in a window. A green wave of poison moves to the right through the white ones, with red ones and sparks behind it, and a blue one leaves a trail of sparks](images/walkers.jpg)
 
 ## How a game looks
+
+A game is a folder with `rules.telos` in it, and `pictures/` and `sounds/` if it has any. `out/play FOLDER` plays it, in a world that's 400 wide and 300 high.
 
 ```telos
 type Position = { x: Float, y: Float }
@@ -50,9 +59,8 @@ pub fn drift(p: Position, v: Velocity, dt: Float) -> Position {
 
 - A type is a component. Blood stores it, with one array for each field.
 - A `pub` function that takes components is a system. It runs every tick on everything that has those components, in the order of the file.
-- Anything else it takes, like `dt`, is an input the game sets by name.
-- A `pub` function that takes no components makes something new, like `walker` in the demo.
-- The window draws everything that has a `Position`. If it has a `Dot` too, that says how large it is and what color.
+- Anything else it takes is an input, by name: `dt`, `tick`, `steer_x`, `steer_y` and `go`.
+- A `pub` function that takes no components makes something new, like `chaser` in Swarm.
 
 The script never gets a handle to the arrays. It takes values and gives values, so there's nothing to go stale when the code changes.
 
@@ -95,6 +103,30 @@ pub fn die(p: Position, h: Health) -> () requires World {
 - A rule only changes its own side. The other one gets its own turn.
 - A `pub` function without components that needs `World` runs once a tick. That's a good place for waves or a spawner.
 
+- A rule that takes `the: { ... }` gets the one thing in the game that has those components. That's how everyone in the swarm knows where the player is.
+
+## Pictures, sounds and words
+
+```telos
+type Dot = { size: Float, red: Float, green: Float, blue: Float }
+
+type Turn = { angle: Float }
+
+effect Sound =
+    | Start -> ()
+    | More(pitch: Float) -> ()
+
+pub fn seconds(the: { r: Round }) -> String {
+    let time = tenths(the.r.time)
+    "{time} seconds"
+}
+```
+
+- The window draws everything that has a `Position`. A `Dot` says how large it is and what color, and a `Turn` which way it looks.
+- Put a PNG in `pictures/` with the name of a component, and everything with that component is drawn as that. In Swarm it's `player.png` and `chaser.png`.
+- `Sound` is an effect like `World`. `Sound.Start` plays `sounds/start.wav`. It can take a `volume` and a `pitch`.
+- A `pub` function that gives a `String` is a line on the screen. The one with the name `title` is large.
+
 ## What a change keeps
 
 | You change                      | What happens                                                                                                |
@@ -111,30 +143,33 @@ If a rule fails while it runs, like a division by zero, only that rule pauses. Y
 
 ## Speed
 
-With the demo's ten systems, a tick over 100,000 walkers takes about 11 ms on one core of a cloud machine, and about 9 ms on the best run of GitHub's Macs. A frame at 60 a second is 16.7 ms, and drawing has to fit in there too. So it's close. If yours drops below 60, try fewer: `out/demo demo/rules.telos 50000`.
+With the demo's ten systems, a tick over 100,000 walkers takes about 10 ms, on a cloud machine with four cores and on GitHub's Macs. A frame at 60 a second is 16.7 ms, and drawing has to fit in there too. So it's close. If yours drops below 60, try fewer: `out/demo demo/rules.telos 50000`.
 
-Most of that is `infect`, the rule for things that touch. It costs more when it gets crowded, 3 ms or so for each extra touch per walker. These are for that rule alone, with 100,000 walkers on one core of a cloud machine:
+Most of that is `infect`, the rule for things that touch. It costs more when it gets crowded. These are for that rule alone, with 100,000 walkers on the cloud machine:
 
-| Each walker touches            | A tick of the rule |
-| ------------------------------ | -----------------: |
-| 0.4 others (the demo)          |               7 ms |
-| 1.7                            |              12 ms |
-| 3.4                            |              16 ms |
-| 6.7                            |              25 ms |
-| 19                             |              57 ms |
-| All of them on the same spot   |              50 ms |
+| Each walker touches | A tick of the rule |
+| ------------------- | -----------------: |
+| 0.4 others (the demo) |             6 ms |
+| 1.7                 |              12 ms |
+| 3.4                 |              15 ms |
+| 6.7                 |              25 ms |
+| 19                  |              60 ms |
 
-A thing reacts to 32 others at most in one tick, so a pile of them can't freeze the game. The engine tells you when that happens. The worst case is right around that limit, about 130 ms. So 100,000 is fine when they're spread out, and a tight crowd has to be smaller.
+Finding out who touches whom uses several cores. Running your rules uses one, so that's where the time goes in a crowd.
 
-The window shows how many frames you get, the longest one and what the rules took. To time your own machine, rule by rule, run `out/demo --time demo/rules.telos`.
+A thing reacts to 32 others at most in one tick, so a pile of them can't freeze the game. The engine tells you when that happens. So 100,000 is fine when they're spread out, and a tight crowd has to be smaller.
+
+The demo's window shows how many frames you get, the longest one and what the rules took. For a game, that's `out/play --numbers FOLDER`. To time your own machine, rule by rule, run `out/demo --time demo/rules.telos`.
 
 Functions that only compute are the fast ones. That includes `std/float`, so a square root for every walker adds about 0.4 ms. A sine and a cosine for every walker add about 17 ms, which is a whole frame, so keep those for fewer things. A loop or a list in a system still works, but it's roughly 100 times slower, and the game tells you which system it is and why.
 
 ## Where things are
 
-- `engine/` is the engine, and `engine/game_tests.blood` and `engine/touch_tests.blood` are the best description of what it does.
-- `window/` is the window, the drawing and the keys, on the lower layer of Blood's own `ui` package.
-- `demo/` is the demo and its rules.
+- `engine/` is the engine. The `_tests.blood` files in there are the best description of what it does.
+- `window/` is the window, the drawing and the keys.
+- `play/` plays a game from its folder, and `games/` has the games. It's one so far.
+- `demo/` is the 100,000 walkers.
+- `sdl/` is the small layer on top of [SDL 3](https://www.libsdl.org), which does the window, the graphics card, sound and gamepads. SDL is in there as a submodule, under the zlib license.
 - `telos/` is Telos, as a submodule. The part that runs functions over arrays is in there (`telos/blood/columns`), not here.
 
 `mise run test` runs the tests.
