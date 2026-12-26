@@ -45,7 +45,21 @@ jobs:
           tar -xzf "$archive" -C "$home"
           echo "$home" >> "$GITHUB_PATH"
       - run: blood pkg fetch
-      - run: blood check engine demo
-      - run: blood test engine
+      - run: blood check engine window demo
+      - run: blood test engine window
       - run: mkdir -p out && blood build demo.main -o out/demo
       - run: out/demo --time demo/rules.telos
+      # Linux has none of the libraries that a window needs there.
+      - name: Play in a window for ten seconds, and change a rule
+        if: runner.os == 'macOS'
+        run: |
+          cp demo/rules.telos out/live.telos
+          (sleep 5 && sed -i '' 's|green: h.hp / 100.0, blue: h.hp / 100.0|green: 0.8, blue: 0.1|' out/live.telos) &
+          out/demo --picture out/window.png out/live.telos 100000 10 2>&1 | tee out/log
+          grep -q 'new rules' out/log
+          test -s out/window.png
+      - uses: actions/upload-artifact@v4
+        if: runner.os == 'macOS'
+        with:
+          name: window
+          path: out/window.png

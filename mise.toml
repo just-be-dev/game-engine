@@ -23,4 +23,4 @@ run = "out/demo demo/rules.telos"
 
 [tasks.test]
 description = "Check everything and run the tests"
-run = ["git submodule update --init", "blood pkg fetch", "blood check engine demo", "blood test engine"]
+run = ["git submodule update --init", "blood pkg fetch", "blood check engine window demo", "blood test engine window"]

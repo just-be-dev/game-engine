@@ -1,0 +1,165 @@
+namespace window
+
+const RULES: str = "type Position = { x: Float, y: Float }
+
+type Steered = { speed: Float }
+
+type Dot = { size: Float, red: Float, green: Float, blue: Float }
+
+pub fn player(x: Float, y: Float) -> (Position, Steered, Dot) {
+    ({ x, y }, { speed: 2.0 }, { size: 20.0, red: 0.0, green: 1.0, blue: 0.0 })
+}
+
+pub fn plain(x: Float, y: Float) -> Position {
+    { x, y }
+}
+
+pub fn steer(p: Position, s: Steered, steer_x: Float) -> Position {
+    { ..p, x: p.x + steer_x * s.speed }
+}
+"
+
+fn game(rules: str) -> engine.Game fails { engine.Refused } {
+    let s = columns.Script.of_text("rules.telos", rules) catch { e => fail engine.Refused { why: e.message() } }
+    engine.Game.new(move s, [("steer_x", .Float(0.0))])?
+}
+
+fn event(kind: u32, a: i32, b: i32, mods: u32) -> ui.engine.HostEvent { ui.engine.HostEvent { kind, mods, a, b, t_ns: 1u64 } }
+
+fn pressed(key: i32) -> ui.engine.HostEvent { event(ui.engine.EV_KEY, key, 0, 0u32) }
+
+fn released(key: i32) -> ui.engine.HostEvent { event(ui.engine.EV_KEY_UP, key, 0, 0u32) }
+
+fn typed(c: i32) -> ui.engine.HostEvent { event(ui.engine.EV_TEXT, 0, c, 0u32) }
+
+test "a key is down until it's let go" {
+    let k = Keys {}
+    k.note(pressed(RIGHT))
+    k.settle()
+    assert k.down(RIGHT) && k.way(LEFT, RIGHT) == 1.0
+    k.note(pressed(LEFT))
+    assert k.way(LEFT, RIGHT) == 0.0
+    k.note(released(RIGHT))
+    k.settle()
+    assert !k.down(RIGHT) && k.way(LEFT, RIGHT) == -1.0
+}
+
+test "a short press lasts for the ticks that follow" {
+    let k = Keys {}
+    k.note(typed('w'))
+    k.note(released('w'))
+    assert k.down('w')
+    k.settle()
+    assert !k.down('w')
+}
+
+test "a letter is the same key with Shift" {
+    let k = Keys {}
+    k.note(typed('W'))
+    assert k.down('w')
+    k.note(released('w'))
+    k.settle()
+    assert !k.down('w')
+}
+
+test "nothing stays down when the window is left, and Command is for the system" {
+    let k = Keys {}
+    k.note(pressed(UP))
+    k.note(event(ui.engine.EV_BLUR, 0, 0, 0u32))
+    assert !k.down(UP)
+    k.note(event(ui.engine.EV_KEY, 'w', 0, COMMAND))
+    assert !k.down('w')
+}
+
+/// How many ticks each of `frames` gets, `gap` apart, give or take `off`.
+fn ticks(frames: u64, gap: u64, off: u64) -> Vec<u64> {
+    let s = Steps { last: 0 }
+    let out: Vec<u64> = []
+    for i in 1..=frames { out.push(s.due(i * gap + if i % 2 == 0 { off } else { 0 })) }
+    out
+}
+
+test "60 ticks a second on any screen" {
+    assert ticks(600, 16_666_667, 0).all({ n => n == 1 })
+    // Not quite even, and a bit fast or slow.
+    assert ticks(600, 16_666_667, 700_000).all({ n => n == 1 })
+    assert ticks(600, 16_600_000, 300_000).all({ n => n == 1 })
+    let fast = ticks(1200, 8_333_333, 200_000)
+    for i in 0..600 { assert fast[2 * i] + fast[2 * i + 1] == 1 }
+    let sum: u64 = 0
+    for n in ticks(1440, 6_944_444, 0) { sum += n }
+    assert sum == 599 || sum == 600
+}
+
+test "a long wait isn't caught up with" {
+    let s = Steps { last: 0 }
+    assert s.due(5_000_000_000) == MOST
+    assert s.due(5_016_666_667) == 1
+    // A clock that goes back is no time at all.
+    assert s.due(5_000_000_000) == 0
+}
+
+test "the world fits the window" {
+    let f = fit((400.0, 300.0), (800.0, 800.0))
+    assert f.scale == 2.0 && f.left == 0.0 && f.top == 100.0
+}
+
+test "a frame has a dot for whoever has a place" {
+    provide { rt.Code.None } {
+        let g = game(RULES)?
+        let _ = g.spawn("plain", [.Float(10.0), .Float(20.0)])?
+        let player = g.spawn("player", [.Float(100.0), .Float(50.0)])?
+        g.set("steer_x", .Float(1.0))
+        g.tick()
+        assert g.world.get(player, "Position", "x") is .Some(x) && x == columns.Value.Float(102.0)
+        let out: Vec<ui.engine.QuadInst> = []
+        dots(g.world, fit((400.0, 300.0), (800.0, 600.0)), mut out)
+        assert out.len() == 2
+        // In the middle of the dot is where it is, twice as large.
+        assert std.simd.f32x4.to_array(out[0].rect) == [19.0, 39.0, 2.0, 2.0]
+        assert std.simd.f32x4.to_array(out[1].rect) == [184.0, 80.0, 40.0, 40.0]
+    }
+}
+
+test "what is wrong is on the screen" {
+    provide { rt.Code.None } {
+        let g = game(RULES.replace("steer_x * s.speed", "steer_x / 0.0"))?
+        let _ = g.spawn("player", [.Float(100.0), .Float(50.0)])?
+        g.tick()
+        g.broken = "rules.telos:1:1: error\nsomething"
+        let fb = ui.engine.FrameBuffers.new()
+        let bytes: Vec<u8> = []
+        paint(g, Numbers {}, (400.0, 300.0), (800.0, 600.0), mut fb, mut bytes)
+        let text = std.text.from_utf8_lossy(bytes[..])
+        assert text.contains("1 things") && text.contains("the old rules go on: rules.telos:1:1") && text.contains("steer is paused: ")
+        assert fb.runs.len() >= 4
+    }
+}
+
+fn pixel(p: Vec<u8>, x: u64, y: u64) -> (u8, u8, u8) {
+    let i = (y * 400 + x) * 4
+    (p[i], p[i + 1], p[i + 2])
+}
+
+/// Where there's a graphics card, draw a frame without a window and look at it.
+test "the picture shows the dots" {
+    provide { rt.Code.None, ui.WindowHost } {
+        let sh = ui.Window.open(400.0, 300.0, "test", ui.tokens.Theme.Dark, ui.SurfaceMode.Headless { scale: ui.BackingScale.Scale1x })
+        if !sh.is_open() { return }
+        let g = game(RULES)?
+        let _ = g.spawn("player", [.Float(200.0), .Float(150.0)])?
+        let bytes: Vec<u8> = []
+        paint(g, Numbers {}, (400.0, 300.0), (400.0, 300.0), mut sh.core.fb, mut bytes)
+        let _ = sh.flush_offscreen(bytes[..], ui.engine.FrameKind.Paint, true)
+        let size = sh.pixel_size()
+        assert size.w == 400u32 && size.h == 300u32
+        let pixels: Vec<u8> = [0u8; 480000].to_vec()
+        assert sh.read_pixels(mut pixels[..]) == 480000
+        // Green in the middle of the dot, and nearly black beside it. Red and blue are 0 whichever comes first.
+        let on = pixel(pixels, 200, 150)
+        let off = pixel(pixels, 200, 170)
+        assert on.0 < 20u8 && on.1 > 240u8 && on.2 < 20u8
+        assert off.1 < 60u8
+        sh.close()
+    }
+}

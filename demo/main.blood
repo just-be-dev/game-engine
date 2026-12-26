@@ -1,61 +1,112 @@
-/// The core without a window: a crowd of walkers under the rules of a script, which can be changed while it runs.
-///
-///     demo RULES.telos [WALKERS] [SECONDS]
-///     demo --time RULES.telos [WALKERS]        how long a tick takes, without waiting for the next frame
+/// A crowd of walkers under the rules of a script, which can be changed while it runs. One of them goes where the keys say.
 namespace demo
 
+const USAGE: str = "usage: demo [OPTION] RULES.telos [WALKERS] [SECONDS]\n\n  --no-window        run without a window, and tell how it goes\n  --time             how long a tick and drawing take, without a window\n  --picture FILE     save the last frame as a PNG\n\nIt runs 100000 walkers until you close the window. Without a window it stops after a minute."
+
+/// As in the rules.
+const WORLD: (f32, f32) = (400.0, 300.0)
+
+struct Wanted { path: str = "", picture: str = "", timed: bool = false, hidden: bool = false, walkers: u64 = 100000, seconds: u64 = 0 }
+
 pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock } fails { std.sys.IoError } {
-    let args = std.os.args()
-    let timed = !args.is_empty() && args[0] == "--time"
-    let first: u64 = if timed { 1 } else { 0 }
-    if args.len() <= first {
-        std.sys.Stdio.eprintln("usage: demo [--time] RULES.telos [WALKERS] [SECONDS]")
+    let .Some(w) = wanted(std.os.args()) else {
+        std.sys.Stdio.eprintln(USAGE)
         return 64
     }
-    let walkers = number(args, first + 1, 100000)
-    let frames = number(args, first + 2, 60) * 60
-    provide { std.tasks.PoolTasks, rt.Code.None } { run(args[first], walkers, frames, timed)? }
+    provide { std.tasks.PoolTasks, rt.Code.None, ui.WindowHost } { run(w)? }
 }
 
-fn number(args: Vec<str>, i: u64, otherwise: u64) -> u64 { if i < args.len() { std.num.parse_u64(args[i]) ?? otherwise } else { otherwise } }
+fn wanted(args: Vec<str>) -> Option<Wanted> {
+    let w = Wanted {}
+    let plain: Vec<str> = []
+    let i: u64 = 0
+    while i < args.len() {
+        match args[i] {
+            "--time" => w.timed = true
+            "--no-window" => w.hidden = true
+            "--picture" => {
+                i += 1
+                if i == args.len() { return .None }
+                w.picture = args[i].clone()
+            }
+            a => {
+                if a.starts_with("-") { return .None }
+                plain.push(a.clone())
+            }
+        }
+        i += 1
+    }
+    if plain.is_empty() || plain.len() > 3 { return .None }
+    w.path = plain[0].clone()
+    if plain.len() > 1 { w.walkers = std.num.parse_u64(plain[1]) ?? { return .None } }
+    if plain.len() > 2 { w.seconds = std.num.parse_u64(plain[2]) ?? { return .None } }
+    .Some(move w)
+}
 
-fn run(path: str, walkers: u64, frames: u64, timed: bool) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.tasks.Tasks, rt.Code } fails { std.sys.IoError } {
+fn start(w: Wanted, mut files: watch.Files) -> engine.Game needs { std.sys.Fs, rt.Code } fails { engine.Refused, engine.NotMade } {
+    let g = engine.Game.open(w.path, [("dt", .Float(1.0 / 60.0)), ("steer_x", .Float(0.0)), ("steer_y", .Float(0.0))], mut files)?
+    let r = std.rand.seeded(1)
+    for _ in 0..w.walkers {
+        let _ = g.spawn("walker", [.Float(r.range_f64(0.0, 400.0)), .Float(r.range_f64(0.0, 300.0)), .Float(r.range_f64(-40.0, 40.0)), .Float(r.range_f64(-40.0, 40.0))])?
+    }
+    // After the others, so it's drawn on top.
+    let _ = g.spawn("player", [])?
+    g
+}
+
+fn run(w: Wanted) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.tasks.Tasks, rt.Code, ui.WindowHost } fails { std.sys.IoError } {
     let files = watch.Files.new()
-    let g = engine.Game.open(path, [("dt", .Float(1.0 / 60.0))], mut files) catch { e => {
-        std.sys.Stdio.eprintln(e.why)
+    let g = start(w, mut files) catch { engine.Refused { why } | engine.NotMade { why } => {
+        std.sys.Stdio.eprintln(why)
         return 1
     } }
-    let r = std.rand.seeded(1)
-    for _ in 0..walkers {
-        let _ = g.spawn("walker", [.Float(r.range_f64(0.0, 400.0)), .Float(r.range_f64(0.0, 300.0)), .Float(r.range_f64(-40.0, 40.0)), .Float(r.range_f64(-40.0, 40.0))]) catch { e => {
-            std.sys.Stdio.eprintln(e.why)
-            return 1
-        } }
-    }
-    if timed {
+    if w.timed {
         let took: Vec<u64> = []
         for _ in 0..301 {
-            let before = std.perf.now_ns()
             g.tick()
-            took.push(std.perf.now_ns() - before)
+            took.push(g.took_ns)
         }
         took.sort()
-        std.sys.Stdio.write_out("$walkers walkers, ${g.systems.len()} systems: a tick takes ${took[150] / 1000} us\n")?
+        std.sys.Stdio.write_out("${w.walkers} walkers, ${g.systems.len()} systems: a tick takes ${took[150] / 1000} us\n")?
+        if window.time_drawing(g, WORLD) is .Some(us) { std.sys.Stdio.write_out("drawing a frame takes $us us, the graphics card included\n")? }
         return 0
     }
-    std.sys.Stdio.eprintln("$walkers walkers. Save $path to change the rules.")
-    let last = std.perf.now_ns()
-    let longest: u64 = 0
-    engine.play(mut g, path, move files) { mut g => {
-        let now = std.perf.now_ns()
-        longest = std.num.max(longest, now - last)
-        last = now
-        for n in g.take_notes() { std.sys.Stdio.eprintln("frame ${g.ticks}: $n") }
-        if g.ticks % 60 == 0 {
-            std.sys.Stdio.eprintln("frame ${g.ticks}: ${g.world.len()} walkers, the longest frame took ${longest / 1000} us")
-            longest = 0
+    std.sys.Stdio.eprintln("${w.walkers} walkers. Save ${w.path} to change the rules.")
+    if w.hidden {
+        let seconds = if w.seconds == 0 { 60 } else { w.seconds }
+        let last = std.perf.now_ns()
+        let longest: u64 = 0
+        engine.play(mut g, w.path, move files) { mut g => {
+            let now = std.perf.now_ns()
+            longest = std.num.max(longest, now - last)
+            last = now
+            tell(mut g)
+            if g.ticks % 60 == 0 {
+                std.sys.Stdio.eprintln("${g.ticks / 60} s: the longest frame took ${longest / 1000} us")
+                longest = 0
+            }
+            g.ticks < seconds * 60
+        } }
+        return 0
+    }
+    std.sys.Stdio.eprintln("Steer with the arrow keys or WASD.")
+    let told: u64 = 0
+    window.play(mut g, w.path, move files, window.Look { title: "Walkers", world: WORLD, picture: w.picture.clone() }) { mut g, now => {
+        let x = now.keys.way(window.LEFT, window.RIGHT) + now.keys.way('a', 'd')
+        let y = now.keys.way(window.UP, window.DOWN) + now.keys.way('w', 's')
+        g.set("steer_x", .Float(std.f64.min(std.f64.max(x, -1.0), 1.0)))
+        g.set("steer_y", .Float(std.f64.min(std.f64.max(y, -1.0), 1.0)))
+        tell(mut g)
+        if now.numbers.second > told {
+            told = now.numbers.second
+            std.sys.Stdio.eprintln("$told s: ${now.numbers.told()}")
         }
-        g.ticks < frames
+        w.seconds == 0 || g.ticks < w.seconds * 60
+    } } catch { window.NoWindow { why } => {
+        std.sys.Stdio.eprintln("$why. `--no-window` runs it without one.")
+        return 1
     } }
     0
 }
+
+fn tell(mut g: engine.Game) needs { std.sys.Stdio } { for n in g.take_notes() { std.sys.Stdio.eprintln("frame ${g.ticks}: $n") } }

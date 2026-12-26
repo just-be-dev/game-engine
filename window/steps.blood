@@ -1,0 +1,28 @@
+/// How many ticks a frame needs, for a game with 60 ticks a second on a screen with any number of frames.
+namespace window
+
+struct Steps { last: u64, left: u64 = 0 }
+
+/// The most ticks at once. After a longer wait the game goes on from where it was, instead of catching up.
+const MOST: u64 = 4
+
+/// Half a tick: a frame of a screen with 120 a second.
+const HALF_NS: u64 = 8_333_334
+
+/// The ticks that are due at `now`.
+fn Steps.due(mut s: Steps, now: u64) -> u64 {
+    let took = if now > s.last { now - s.last } else { 0 }
+    s.last = std.num.max(now, s.last)
+    // The clock of a screen isn't quite even. Without this, a frame would get no tick now and then, and the next one two.
+    let halves = (took + HALF_NS / 2) / HALF_NS
+    let even = halves * HALF_NS
+    if halves > 0 && halves <= 2 * MOST && std.num.max(took, even) - std.num.min(took, even) < 1_000_000 { took = even }
+    s.left += took
+    let n = s.left / engine.FRAME_NS
+    if n > MOST {
+        s.left = 0
+        return MOST
+    }
+    s.left -= n * engine.FRAME_NS
+    n
+}

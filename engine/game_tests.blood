@@ -132,12 +132,14 @@ test "edit 4: a rule that fails pauses, and the others go on" {
         assert float(g.world, a, "Health", "hp") == 100.0 && float(g.world, b, "Health", "hp") == 100.0
         assert float(g.world, a, "Position", "x") == 1.0
         assert g.systems[1].name == "sicken" && g.systems[1].paused.contains("Division by zero")
+        assert g.trouble().len() == 1 && g.trouble()[0].starts_with("sicken is paused: ")
         let notes = g.take_notes()
         assert notes.len() == 1 && notes[0].starts_with("sicken is paused, and nothing it did in this tick counts: rules.telos:25:")
         // The next version starts it again.
         g.update(script(RULES)?)?
         g.tick()
         assert g.systems[1].paused == "" && float(g.world, a, "Health", "hp") == 99.5
+        assert g.trouble().is_empty()
     }
 }
 

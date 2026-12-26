@@ -6,14 +6,32 @@ type Velocity = { x: Float, y: Float }
 
 type Health = { hp: Float, poison: Float }
 
+/// Something that goes where the keys say.
+type Steered = { speed: Float }
+
+/// How something looks. The colors go from 0 to 1.
+type Dot = { size: Float, red: Float, green: Float, blue: Float }
+
 /// What somebody new has, and what a field that you add starts with.
 fn new_health() -> Health {
     { hp: 100.0, poison: 1.0 }
 }
 
-/// Somebody at a place, going somewhere.
-pub fn walker(x: Float, y: Float, dx: Float, dy: Float) -> (Position, Velocity, Health) {
-    ({ x, y }, { x: dx, y: dy }, new_health())
+/// Somebody at a place, going somewhere. Those from the left are the sickest.
+pub fn walker(x: Float, y: Float, dx: Float, dy: Float) -> (Position, Velocity, Health, Dot) {
+    let health = { ..new_health(), hp: 40.0 + x * 0.15 }
+    ({ x, y }, { x: dx, y: dy }, health, { size: 0.8, red: 1.0, green: 1.0, blue: 1.0 })
+}
+
+/// The one that you steer.
+pub fn player() -> (Position, Velocity, Steered, Dot) {
+    let dot = { size: 9.0, red: 0.3, green: 0.9, blue: 1.0 }
+    ({ x: 200.0, y: 150.0 }, { x: 0.0, y: 0.0 }, { speed: 120.0 }, dot)
+}
+
+/// `steer_x` and `steer_y` are -1, 0 or 1.
+pub fn steer(v: Velocity, s: Steered, steer_x: Float, steer_y: Float) -> Velocity {
+    { x: steer_x * s.speed, y: steer_y * s.speed }
 }
 
 pub fn drift(p: Position, v: Velocity, dt: Float) -> Position {
@@ -21,7 +39,7 @@ pub fn drift(p: Position, v: Velocity, dt: Float) -> Position {
 }
 
 /// Turn back at the edges of the field.
-pub fn bounce(p: Position, v: Velocity) -> Velocity {
+pub fn bounce(p: Position, v: Velocity, h: Health) -> Velocity {
     { x: inward(p.x, v.x, 400.0), y: inward(p.y, v.y, 300.0) }
 }
 
@@ -32,9 +50,27 @@ fn inward(at: Float, speed: Float, size: Float) -> Float {
     }
 }
 
+/// Who is steered stops at the edges instead.
+pub fn hold(p: Position, s: Steered) -> Position {
+    { x: between(p.x, 0.0, 400.0), y: between(p.y, 0.0, 300.0) }
+}
+
+fn between(x: Float, low: Float, high: Float) -> Float {
+    match {
+        x < low => low
+        x > high => high
+        _ => x
+    }
+}
+
 pub fn sicken(h: Health, dt: Float) -> Health {
     match {
         h.hp > 0.0 => { ..h, hp: h.hp - h.poison * dt }
         _ => h
     }
+}
+
+/// The sicker, the redder.
+pub fn look(h: Health, d: Dot) -> Dot {
+    { ..d, green: h.hp / 100.0, blue: h.hp / 100.0 }
 }

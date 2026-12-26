@@ -19,6 +19,10 @@ pub struct Game {
     pub world: World
     pub systems: Vec<System>
     pub ticks: u64
+    /// How long the last tick took.
+    pub took_ns: u64 = 0
+    /// Why the script as it was last saved isn't in use. Empty if it is.
+    pub broken: str = ""
     /// What the player of the engine should know, since the last `take_notes`.
     notes: Vec<str>
     script: columns.Script
@@ -72,6 +76,14 @@ fn Game.say_slow(mut g: Game) {
 /// Take what there is to know.
 pub fn Game.take_notes(mut g: Game) -> Vec<str> { std.mem.take(mut g.notes) }
 
+/// What is wrong right now: the script as it was saved, and every system that is paused.
+pub fn Game.trouble(g: Game) -> Vec<str> {
+    let out: Vec<str> = []
+    if g.broken != "" { out.push("the old rules go on: ${g.broken}") }
+    for s in g.systems { if s.paused != "" { out.push("${s.name} is paused: ${s.paused}") } }
+    out
+}
+
 /// Change an input. One that the game doesn't have, or a value of another kind, changes nothing.
 pub fn Game.set(mut g: Game, name: str, v: columns.Value) { for x in mut g.inputs { if x.0 == name && x.1.kind() == v.kind() { x.1 = v } } }
 
@@ -85,8 +97,10 @@ pub fn Game.spawn(mut g: Game, name: str, arguments: [columns.Value]) -> Entity 
 
 /// Run every system once.
 pub fn Game.tick(mut g: Game) needs { rt.Code } {
+    let before = std.perf.now_ns()
     for i in 0..g.systems.len() { if g.systems[i].paused == "" { g.run(i) } }
     g.ticks += 1
+    g.took_ns = std.perf.now_ns() - before
 }
 
 /// Run a system on every group that has its components. If it fails for one entity, it changes none and pauses until the script changes.

@@ -1,0 +1,53 @@
+/// The keys that are down.
+namespace window
+
+/// A letter or a digit is itself, `'w'`, also while Shift is down.
+pub const UP: i32 = ui.engine.HOST_KEY_UP
+pub const DOWN: i32 = ui.engine.HOST_KEY_DOWN
+pub const LEFT: i32 = ui.engine.HOST_KEY_LEFT
+pub const RIGHT: i32 = ui.engine.HOST_KEY_RIGHT
+pub const SPACE: i32 = ui.engine.HOST_KEY_SPACE
+
+const COMMAND: u32 = 1u32
+const FIRST_CAPITAL: i32 = 'A'
+const LAST_CAPITAL: i32 = 'Z'
+
+pub struct Keys {
+    held: Vec<i32> = []
+    /// What was let go since the last `settle`. It still counts, so that a short press isn't lost between two ticks.
+    left: Vec<i32> = []
+}
+
+pub fn Keys.down(k: Keys, key: i32) -> bool { k.held.contains(key) }
+
+/// -1 for the first key, 1 for the second, 0 for both or none.
+pub fn Keys.way(k: Keys, less: i32, more: i32) -> f64 { (if k.down(more) { 1.0 } else { 0.0 }) - (if k.down(less) { 1.0 } else { 0.0 }) }
+
+/// Take note of what happened at the keyboard.
+fn Keys.note(mut k: Keys, e: ui.engine.HostEvent) {
+    let repeat = e.mods & ui.engine.MOD_REPEAT != 0u32
+    if e.kind == ui.engine.EV_BLUR {
+        // Nobody tells this window of what is let go in another.
+        k.held.clear()
+        k.left.clear()
+    } else if e.kind == ui.engine.EV_KEY_UP {
+        if k.held.contains(e.a) { k.left.push(e.a) }
+    } else if e.kind == ui.engine.EV_KEY && e.mods & COMMAND == 0u32 {
+        k.press(e.a, repeat)
+    } else if e.kind == ui.engine.EV_TEXT {
+        // A key that types something arrives as what it typed.
+        k.press(if e.b >= FIRST_CAPITAL && e.b <= LAST_CAPITAL { e.b + 32 } else { e.b }, repeat)
+    }
+}
+
+fn Keys.press(mut k: Keys, key: i32, repeat: bool) {
+    if repeat && k.left.contains(key) { return }
+    k.left.retain({ x => x != key })
+    if !k.held.contains(key) { k.held.push(key) }
+}
+
+/// The ticks have seen the keys: forget those that were let go.
+fn Keys.settle(mut k: Keys) {
+    let left = std.mem.take(mut k.left)
+    k.held.retain({ x => !left.contains(x) })
+}
