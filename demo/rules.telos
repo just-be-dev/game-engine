@@ -48,7 +48,7 @@ pub fn spark(x: Float, y: Float, dx: Float, dy: Float) -> (Position, Velocity, A
 /// The one that you steer.
 pub fn player() -> (Position, Velocity, Body, Steered, Dot) {
     let dot = { size: 9.0, red: 0.3, green: 0.9, blue: 1.0 }
-    ({ x: 100.0, y: 150.0 }, { x: 0.0, y: 0.0 }, { radius: 4.5 }, { speed: 120.0 }, dot)
+    ({ x: 100.0, y: 75.0 }, { x: 0.0, y: 0.0 }, { radius: 4.5 }, { speed: 120.0 }, dot)
 }
 
 /// `steer_x` and `steer_y` are -1, 0 or 1.
@@ -93,23 +93,26 @@ pub fn infect(h: Health, other: { h: Health }) -> Health {
     }
 }
 
-/// Whoever touches the one that you steer bursts.
+/// Whoever touches the one that you steer bursts, and somebody new comes in on the other side.
 pub fn pop(p: Position, v: Velocity, h: Health, other: { s: Steered }) -> () requires World {
     burst(p, v)
+    World.Walker(400.0 - p.x, 300.0 - p.y, v.x, v.y)
 }
 
 pub fn die(p: Position, v: Velocity, h: Health) -> () requires World {
     match {
-        h.hp <= 0.0 => burst(p, v)
+        h.hp <= 0.0 => {
+            burst(p, v)
+            World.Walker(p.x, 300.0 - p.y, v.x, v.y)
+        }
         _ => ()
     }
 }
 
-/// Go, leave sparks, and let somebody new come in on the other side.
+/// Go, and leave sparks.
 fn burst(p: Position, v: Velocity) -> () requires World {
     World.Spark(p.x, p.y, 30.0, v.y)
     World.Spark(p.x, p.y, -30.0, v.y)
-    World.Walker(400.0 - p.x, 300.0 - p.y, v.x, v.y)
     World.Despawn
 }
 

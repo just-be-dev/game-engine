@@ -16,7 +16,7 @@ cd game-engine
 mise run demo
 ```
 
-That opens a window with 100,000 walkers. The ones at the left edge are poisoned (green), and whoever they touch gets poisoned too. When one dies, it leaves two sparks and a new walker shows up on the other side. Steer the blue one with the arrow keys or WASD, and whatever it touches bursts.
+That opens a window with 100,000 walkers. The ones at the left edge are poisoned (green), and whoever they touch gets poisoned too. When one dies, it leaves two sparks and a new walker takes its place. Steer the blue one with the arrow keys or WASD, and whatever it touches bursts.
 
 Then open `demo/rules.telos` in your editor while it's going, change something, and save:
 
