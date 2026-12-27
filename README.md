@@ -50,7 +50,7 @@ On Linux, it takes the development packages of X11 and ALSA to build, and Vulkan
 - You lose if the murk gets to your storehouse.
 - Space pauses, F is fast, and Esc or a right click empties your hand.
 
-Its rules are in `games/glow/rules.telos`, with every good, every building and what murk does. Change `glow` in the land, or what a farm gives, while your carriers walk.
+Its rules are in `games/glow/rules.telos`, with every good, every building and what murk does. Make the carriers faster in `trudge`, or have murk spread faster in `seep`, while they walk.
 
 `mise run balance` lets a program play it in four ways. Magic in the right places takes 250 seconds, no magic 316, and magic everywhere loses after 115.
 

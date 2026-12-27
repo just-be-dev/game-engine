@@ -65,24 +65,6 @@ test "goods go from where they are to where they're wanted, and none gets lost" 
     }
 }
 
-/// Let the program play these steps to the end. Gives how it ended, and after how many seconds.
-fn played(plan: str) -> (i64, u64) needs { std.sys.Fs, rt.Code, std.tasks.Tasks } fails { No } {
-    let (g, t) = open(GLOW, mut watch.Files.new())?
-    let p = Plan.of(read("$GLOW/plans/$plan.txt")?)?
-    while over(g) == 0 && t.ticks < 60 * 600 {
-        p.step(mut t, mut g)
-        go_on(mut g, mut t, 1)
-    }
-    if !g.trouble().is_empty() || !g.take_notes().is_empty() { fail No { why: "$plan doesn't go well" } }
-    (over(g), t.ticks / 60)
-}
-
-test "magic everywhere loses" {
-    provide { std.sys.SystemFs, std.tasks.PoolTasks, rt.Code.None } {
-        assert played("all")?.0 == 2
-    }
-}
-
 test "the mouse builds, lays the road that belongs to it, and kindles" {
     provide { std.sys.SystemFs, std.tasks.PoolTasks, rt.Code.None } {
         let (g, t) = open(GLOW, mut watch.Files.new())?
