@@ -1,0 +1,11 @@
+Package {
+    name: "play"
+    entry: "play.main"
+    ffi: Ffi {}
+    deps: [
+        Dep { name: "engine", source: .Path { path: "../engine" }, allow_ffi: true }
+        Dep { name: "window", source: .Path { path: "../window" }, allow_ffi: true }
+        Dep { name: "telos", source: .Path { path: "../telos/blood" }, allow_ffi: true }
+        Dep { name: "sdl", source: .Path { path: "../sdl" }, allow_ffi: true }
+    ]
+}

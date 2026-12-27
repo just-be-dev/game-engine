@@ -1,0 +1,211 @@
+// Swarm: they come after you, and there are more and more of them. Change these rules while you play, and save.
+
+import std/float
+import std/int
+
+type Position = { x: Float, y: Float }
+
+type Velocity = { x: Float, y: Float }
+
+/// How far something reaches from its position. Two that touch, touch in rules that take an `other`.
+type Body = { radius: Float }
+
+/// Which way something looks. 0 is to the right.
+type Turn = { angle: Float }
+
+/// How something looks. A thing with a `Player` is drawn as pictures/player.png, in this size and color.
+type Dot = { size: Float, red: Float, green: Float, blue: Float }
+
+type Player = { speed: Float }
+
+/// One of the swarm. The larger `turn` is, the sharper it turns.
+type Chaser = { speed: Float, turn: Float }
+
+/// How the game goes. The player has it. The times are in seconds.
+type Round = { playing: Bool, time: Float, best: Float }
+
+type Age = { left: Float }
+
+/// What rules can ask of the world: `Despawn` takes the thing out that the rule runs for, and each of the others makes what the
+/// function of that name gives.
+effect World =
+    | Player -> ()
+    | Chaser(x: Float, y: Float, speed: Float) -> ()
+    | Spark(x: Float, y: Float, dx: Float, dy: Float) -> ()
+    | Despawn -> ()
+
+/// Each plays the file of its name in sounds/.
+effect Sound =
+    | Start -> ()
+    | More(pitch: Float) -> ()
+    | Caught -> ()
+
+pub fn player() -> (Position, Velocity, Body, Turn, Dot, Player, Round) {
+    let dot = { size: 16.0, red: 1.0, green: 1.0, blue: 1.0 }
+    let round = { playing: false, time: 0.0, best: 0.0 }
+    ({ x: 200.0, y: 150.0 }, { x: 0.0, y: 0.0 }, { radius: 5.0 }, { angle: -1.57 }, dot, { speed: 130.0 }, round)
+}
+
+/// The faster it is, the redder.
+pub fn chaser(x: Float, y: Float, speed: Float) -> (Position, Velocity, Body, Turn, Dot, Chaser) {
+    let dot = { size: 14.0, red: 1.0, green: float.clamp(1.4 - speed / 100.0, 0.2, 1.0), blue: 0.3 }
+    ({ x, y }, { x: 0.0, y: 0.0 }, { radius: 5.0 }, { angle: 0.0 }, dot, { speed, turn: 2.5 })
+}
+
+pub fn spark(x: Float, y: Float, dx: Float, dy: Float) -> (Position, Velocity, Age, Dot) {
+    ({ x, y }, { x: dx, y: dy }, { left: 0.8 }, { size: 3.0, red: 0.5, green: 0.9, blue: 1.0 })
+}
+
+/// The first thing that happens.
+pub fn begin(tick: Int) -> () requires World {
+    match {
+        tick == 0 => World.Player
+        _ => ()
+    }
+}
+
+/// `go` is true when the space bar, Enter or A on a gamepad was pressed.
+pub fn play(r: Round, go: Bool, dt: Float) -> Round requires Sound {
+    match {
+        r.playing => { ..r, time: r.time + dt }
+        go => {
+            Sound.Start
+            { ..r, playing: true, time: 0.0 }
+        }
+        _ => r
+    }
+}
+
+/// A new round starts with nobody else there.
+pub fn clear(c: Chaser, the: { r: Round }) -> () requires World {
+    match {
+        the.r.playing && the.r.time == 0.0 => World.Despawn
+        _ => ()
+    }
+}
+
+/// `steer_x` and `steer_y` are from -1 to 1, by the arrow keys, WASD or a gamepad.
+pub fn steer(v: Velocity, p: Player, r: Round, steer_x: Float, steer_y: Float, dt: Float) -> Velocity {
+    let on = match {
+        r.playing => p.speed
+        _ => 0.0
+    }
+    let soon = 12.0 * dt
+    { x: v.x + (steer_x * on - v.x) * soon, y: v.y + (steer_y * on - v.y) * soon }
+}
+
+/// Everyone in the swarm turns to where the player is now.
+pub fn chase(p: Position, v: Velocity, c: Chaser, the: { p: Position, r: Round }, dt: Float) -> Velocity {
+    let dx = the.p.x - p.x
+    let dy = the.p.y - p.y
+    let far = float.sqrt(dx * dx + dy * dy) + 1.0
+    let speed = match {
+        the.r.playing => c.speed
+        _ => 0.0
+    }
+    let soon = c.turn * dt
+    { x: v.x + (dx / far * speed - v.x) * soon, y: v.y + (dy / far * speed - v.y) * soon }
+}
+
+/// They make room for each other, so the swarm spreads out.
+pub fn spread(p: Position, v: Velocity, c: Chaser, other: { p: Position, c: Chaser }) -> Velocity {
+    { x: v.x + (p.x - other.p.x) * 0.8, y: v.y + (p.y - other.p.y) * 0.8 }
+}
+
+pub fn drift(p: Position, v: Velocity, dt: Float) -> Position {
+    { x: p.x + v.x * dt, y: p.y + v.y * dt }
+}
+
+/// The field is 400 wide and 300 high.
+pub fn hold(p: Position, who: Player) -> Position {
+    { x: float.clamp(p.x, 8.0, 392.0), y: float.clamp(p.y, 8.0, 292.0) }
+}
+
+/// Look where you go.
+pub fn face(v: Velocity, t: Turn) -> Turn {
+    match {
+        v.x * v.x + v.y * v.y > 4.0 => { angle: float.atan2(v.y, v.x) }
+        _ => t
+    }
+}
+
+/// Someone new comes in every 45 ticks, and a bit sooner with every second. A second has 60 ticks. They come from the side that the player
+/// isn't on, and later ones are faster.
+pub fn more(the: { p: Position, r: Round }, tick: Int) -> () requires World {
+    let every = int.max(5, 45 - float.floor(the.r.time))
+    match {
+        the.r.playing && int.mod_floor(tick, every) == 0 => {
+            let chance = random(float.from(tick))
+            let x = match {
+                the.p.x < 200.0 => 410.0
+                _ => -10.0
+            }
+            World.Chaser(x, chance * 300.0, 50.0 + 30.0 * random(chance) + the.r.time * 0.5)
+        }
+        _ => ()
+    }
+}
+
+/// From 0 to 1, and always the same for the same `seed`.
+fn random(seed: Float) -> Float {
+    let x = float.sin(seed * 12.9898 + 78.233) * 43758.5453
+    x - float.from(float.floor(x))
+}
+
+/// A sound for every ten seconds, a bit higher each time.
+pub fn well_done(r: Round, dt: Float) -> () requires Sound {
+    let tens = float.floor(r.time / 10.0)
+    match {
+        r.playing && tens > float.floor((r.time - dt) / 10.0) && tens > 0 => Sound.More(1.0 + 0.1 * float.from(tens))
+        _ => ()
+    }
+}
+
+/// Whoever touches the player ends the round.
+pub fn caught(p: Position, r: Round, other: { c: Chaser }) -> Round requires { World, Sound } {
+    match {
+        r.playing => {
+            Sound.Caught
+            World.Spark(p.x, p.y, 60.0, 0.0)
+            World.Spark(p.x, p.y, -60.0, 0.0)
+            World.Spark(p.x, p.y, 0.0, 60.0)
+            World.Spark(p.x, p.y, 0.0, -60.0)
+            World.Spark(p.x, p.y, 42.0, 42.0)
+            World.Spark(p.x, p.y, -42.0, 42.0)
+            World.Spark(p.x, p.y, 42.0, -42.0)
+            World.Spark(p.x, p.y, -42.0, -42.0)
+            { ..r, playing: false, best: float.max(r.best, r.time) }
+        }
+        _ => r
+    }
+}
+
+pub fn fade(a: Age, dt: Float) -> Age requires World {
+    match {
+        a.left <= 0.0 => World.Despawn
+        _ => ()
+    }
+    { left: a.left - dt }
+}
+
+/// A line at the top left.
+pub fn seconds(the: { r: Round }) -> String {
+    let time = tenths(the.r.time)
+    let best = tenths(the.r.best)
+    "{time}  best {best}"
+}
+
+/// In the middle, the first line larger.
+pub fn title(the: { r: Round }) -> String {
+    let time = tenths(the.r.time)
+    match {
+        the.r.playing => ""
+        the.r.time == 0.0 => "SWARM\nDon't let them touch you.\nSteer with the arrow keys, WASD or a gamepad.\nPress space to start."
+        the.r.time >= the.r.best => "{time} seconds, your best\nPress space to go again."
+        _ => "{time} seconds\nPress space to go again."
+    }
+}
+
+fn tenths(time: Float) -> Float {
+    float.from(float.floor(time * 10.0)) / 10.0
+}

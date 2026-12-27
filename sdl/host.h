@@ -55,3 +55,6 @@ bool host_save(const char *path);
 int32_t host_sound(const char *path);
 // `pitch` 1 is as it was recorded, 2 twice as fast.
 void host_play(int32_t sound, float volume, float pitch);
+
+// Wait for so many billionths of a second, as exactly as this computer can.
+void host_wait(uint64_t ns);

@@ -1,0 +1,154 @@
+namespace engine
+
+/// A player, a ball that goes after them, and a round that counts.
+const CHASE: str = "type Position = { x: Float, y: Float }
+
+type Body = { radius: Float }
+
+type Player = { lives: Int }
+
+type Ball = { speed: Float }
+
+type Round = { hits: Int, best: Best }
+
+type Best = { hits: Int }
+
+effect World =
+    | Ball(x: Float) -> ()
+    | Despawn -> ()
+
+effect Sound =
+    | BigHit(pitch: Float, volume: Float) -> ()
+    | Tick -> ()
+
+pub fn player(x: Float) -> (Position, Player) {
+    ({ x, y: 0.0 }, { lives: 3 })
+}
+
+pub fn ball(x: Float) -> (Position, Ball) {
+    ({ x, y: 0.0 }, { speed: 1.0 })
+}
+
+pub fn round() -> Round {
+    { hits: 0, best: { hits: 7 } }
+}
+
+pub fn chase(p: Position, b: Ball, the: { p: Position, who: Player }) -> Position {
+    match {
+        the.p.x > p.x => { ..p, x: p.x + b.speed }
+        _ => { ..p, x: p.x - b.speed }
+    }
+}
+
+pub fn hit(p: Position, b: Ball, the: { p: Position, who: Player }) -> () requires { World, Sound } {
+    match {
+        the.p.x == p.x => {
+            World.Despawn
+            Sound.BigHit(2.0, 0.5)
+        }
+        _ => ()
+    }
+}
+
+pub fn count(r: Round, dt: Float) -> Round {
+    { ..r, hits: r.hits + 1 }
+}
+
+pub fn more(the: { r: Round }) -> () requires { World, Sound } {
+    match {
+        the.r.hits == 2 => {
+            World.Ball(20.0)
+            Sound.Tick
+        }
+        _ => ()
+    }
+}
+
+pub fn title(the: { r: Round, }, dt: Float) -> String {
+    \"{the.r.hits} of {the.r.best.hits} in {dt}\"
+}
+
+pub fn hello() -> String {
+    \"hello\"
+}
+"
+
+test "the one thing is there for every other, and is the same for all of them" {
+    provide { std.tasks.PoolTasks, rt.Code.None } {
+        let g = game(CHASE)?
+        let a = g.spawn("ball", [.Float(0.0)])?
+        let b = g.spawn("ball", [.Float(10.0)])?
+        // Nobody to go after yet.
+        g.tick()
+        assert float(g.world, a, "Position", "x") == 0.0
+        let p = g.spawn("player", [.Float(4.5)])?
+        g.tick()
+        assert float(g.world, a, "Position", "x") == 1.0 && float(g.world, b, "Position", "x") == 9.0
+        assert g.world.set(p, "Position", "x", .Float(2.0))
+        g.tick()
+        // One is there, and goes with a sound.
+        assert g.world.find(a).is_none() && g.world.find(b).is_some()
+        let heard = g.take_sounds()
+        assert heard.len() == 1 && heard[0].sound == "big_hit" && heard[0].pitch == 2.0 && heard[0].volume == 0.5
+        assert g.take_sounds().is_empty() && g.take_notes() == []
+    }
+}
+
+test "two of what there should be one of is an error" {
+    provide { std.tasks.PoolTasks, rt.Code.None } {
+        let g = game(CHASE)?
+        let _ = g.spawn("ball", [.Float(0.0)])?
+        for _ in 0..2 { let _ = g.spawn("player", [.Float(4.0)])? }
+        g.tick()
+        assert g.trouble().len() == 2 && g.trouble()[0] == "chase is paused: it takes the one thing with Position and Player, and there are 2"
+    }
+}
+
+test "a system without components has the one thing, too" {
+    provide { std.tasks.PoolTasks, rt.Code.None } {
+        let g = game(CHASE)?
+        let _ = g.spawn("round", [])?
+        g.tick()
+        assert g.world.len() == 1
+        g.tick()
+        assert g.world.len() == 2 && g.take_sounds()[0].sound == "tick"
+        g.tick()
+        assert g.world.len() == 2 && g.trouble() == []
+    }
+}
+
+test "the game says what its functions with a String give" {
+    provide { std.tasks.PoolTasks, rt.Code.None } {
+        let g = game(CHASE)?
+        // There's no round to tell of.
+        assert g.say() == [("hello", "hello")]
+        let _ = g.spawn("round", [])?
+        g.tick()
+        assert g.say() == [("title", "1 of 7 in 0.5"), ("hello", "hello")]
+        g.update(script(CHASE.replace("in {dt}", "hits").replace("hello()", "hello(dt: Float)").replace("\"hello\"", "let x = 1.0 / (dt - 0.5)\n    \"{x}\""))?)?
+        assert g.say() == [("title", "1 of 7 hits")]
+        assert g.say().len() == 1 && g.trouble().len() == 1 && g.trouble()[0].starts_with("hello is paused: ")
+    }
+}
+
+test "the one thing can be there for things that touch" {
+    provide { std.tasks.PoolTasks, rt.Code.None } {
+        let g = game("${CHASE}\npub fn wall(x: Float) -> (Position, Body, Ball) { ({ x, y: 0.0 }, { radius: 1.0 }, { speed: 0.0 }) }\npub fn push(b: Ball, other: { p: Position }, the: { r: Round }) -> Ball { { speed: b.speed + other.p.x * Float.from(the.r.best.hits) } }\n")?
+        let a = g.spawn("wall", [.Float(1.0)])?
+        let b = g.spawn("wall", [.Float(2.0)])?
+        g.tick()
+        assert float(g.world, a, "Ball", "speed") == 0.0
+        let _ = g.spawn("round", [])?
+        g.tick()
+        assert float(g.world, a, "Ball", "speed") == 14.0 && float(g.world, b, "Ball", "speed") == 7.0
+        assert g.trouble() == []
+    }
+}
+
+test "what doesn't fit is refused by name" {
+    provide { std.tasks.PoolTasks } {
+        assert refusal("type A = { n: Int }\neffect Sound = | Pop(size: Float) -> ()\npub fn f(a: A) -> () requires Sound { Sound.Pop(1.0) }")? == "Sound.Pop can take `volume: Float` and `pitch: Float`, and nothing else"
+        assert refusal("pub fn title(what: Int) -> String { \"{what}\" }")?.starts_with("title takes `what: Int`, and the engine has ")
+        assert (try script("type A = { n: Int }\npub fn title(a: A) -> String { \"{a.n}\" }")).is_err()
+    }
+}

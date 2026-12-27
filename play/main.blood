@@ -1,0 +1,76 @@
+/// Play the game in a folder: its rules are in `rules.telos`, its pictures in `pictures/` and its sounds in `sounds/`.
+namespace play
+
+const USAGE: str = "usage: play [OPTION] FOLDER [SECONDS]\n\n  --numbers          show how fast it goes\n  --picture FILE     save the last frame as a PNG\n\nIt runs until you close the window, or for so many seconds. Save FOLDER/rules.telos to change the rules."
+
+/// How much of the world is to be seen, from 0, 0 in the corner at the top left.
+pub const WORLD: (f32, f32) = (400.0, 300.0)
+
+struct Wanted { folder: str = "", picture: str = "", numbers: bool = false, seconds: u64 = 0 }
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock } {
+    let .Some(w) = wanted(std.os.args()) else {
+        std.sys.Stdio.eprintln(USAGE)
+        return 64
+    }
+    let path = "${w.folder}/rules.telos"
+    provide { std.tasks.PoolTasks, rt.Code.None, sdl.Host } {
+        let files = watch.Files.new()
+        let g = open(path, mut files) catch { engine.Refused { why } => {
+            std.sys.Stdio.eprintln(why)
+            return 1
+        } }
+        let told: u64 = 0
+        window.play(mut g, path, move files, window.Look { title: std.path.file_name(w.folder) ?? w.folder, world: WORLD, picture: w.picture.clone(), numbers: w.numbers }) { mut g, now => {
+            let (x, y) = now.keys.steer()
+            steer(mut g, x, y, now.keys.go())
+            for n in g.take_notes() { std.sys.Stdio.eprintln("${g.ticks / 60} s: $n") }
+            if w.numbers && now.numbers.second > told {
+                told = now.numbers.second
+                std.sys.Stdio.eprintln("$told s: ${g.world.len()} things, ${now.numbers.told_all()}")
+            }
+            w.seconds == 0 || g.ticks < w.seconds * 60
+        } } catch { window.NoWindow { why } => {
+            std.sys.Stdio.eprintln(why)
+            return 1
+        } }
+    }
+    0
+}
+
+/// The game whose rules are in `path`. A rule can take each of these by its name.
+pub fn open(path: str, mut files: watch.Files) -> engine.Game needs { std.sys.Fs } fails { engine.Refused } {
+    engine.Game.open(path, [("dt", .Float(1.0 / 60.0)), ("tick", .Int(0)), ("steer_x", .Float(0.0)), ("steer_y", .Float(0.0)), ("go", .Bool(false))], mut files)?
+}
+
+/// Say what the player does, before a tick.
+pub fn steer(mut g: engine.Game, x: f64, y: f64, go: bool) {
+    g.set("steer_x", .Float(x))
+    g.set("steer_y", .Float(y))
+    g.set("go", .Bool(go))
+}
+
+fn wanted(args: Vec<str>) -> Option<Wanted> {
+    let w = Wanted {}
+    let plain: Vec<str> = []
+    let i: u64 = 0
+    while i < args.len() {
+        match args[i] {
+            "--numbers" => w.numbers = true
+            "--picture" => {
+                i += 1
+                if i == args.len() { return .None }
+                w.picture = args[i].clone()
+            }
+            a => {
+                if a.starts_with("-") { return .None }
+                plain.push(a.clone())
+            }
+        }
+        i += 1
+    }
+    if plain.is_empty() || plain.len() > 2 { return .None }
+    w.folder = plain[0].clone()
+    if plain.len() > 1 { w.seconds = std.num.parse_u64(plain[1]) ?? { return .None } }
+    .Some(move w)
+}
