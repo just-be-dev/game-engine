@@ -142,7 +142,7 @@ fn Shelf.play(mut s: Shelf, mut g: engine.Game) needs { sdl.Host } {
 /// Play in a window until it's closed, or `turn` gives false. `turn` is called before the ticks of a frame.
 ///
 /// The script is watched as in `engine.play`: what is saved is in the next frame.
-pub fn play(mut g: engine.Game, path: str, move files: watch.Files, look: Look, turn: |mut engine.Game, Now| -> bool) needs { std.sys.Fs, std.sys.Clock, std.tasks.Tasks, rt.Code, sdl.Host } fails { NoWindow } {
+pub fn play(mut g: engine.Game, path: str, move saves: bound.Saves<columns.Script>, look: Look, turn: |mut engine.Game, Now| -> bool) needs { std.sys.Fs, std.sys.Clock, std.tasks.Tasks, rt.Code, sdl.Host } fails { NoWindow } {
     let _ = open((std.f32.max(look.world.0 * 2.0, 320.0), std.f32.max(look.world.1 * 2.0, 240.0)), look.title, true)?
     let shelf = Shelf { folder: std.path.parent(path) ?? ".", letters: sdl.Host.letters() }
     let now = Now {}
@@ -152,9 +152,7 @@ pub fn play(mut g: engine.Game, path: str, move files: watch.Files, look: Look, 
     let start = std.perf.now_ns()
     let c = Count { since: start, last: start, longest: (0, 0, 0, 0) }
     let steps = Steps { last: start }
-    let saves = engine.Saves.new(move files)
-    scope {
-        let watcher = fork { saves.look(path) }
+    saves.beside { mut saves =>
         let ticking: u64 = 0
         loop {
             let before = std.perf.now_ns()
@@ -172,7 +170,7 @@ pub fn play(mut g: engine.Game, path: str, move files: watch.Files, look: Look, 
             }
             if !now.keys.look() || !turn(mut g, now) { break }
             now.keys.settle()
-            g.take(saves)
+            g.take(mut saves)
             ticking = 0
             for _ in 0..worth(ticks, g.took_ns) {
                 g.tick()
@@ -180,10 +178,7 @@ pub fn play(mut g: engine.Game, path: str, move files: watch.Files, look: Look, 
             }
             shelf.play(mut g)
         }
-        saves.stop()
-        let _ = std.tasks.Task.join(move watcher)
     }
-    engine.Saves.release(move saves)
     if look.picture != "" {
         frame.paint(mut g, now.numbers, look, shelf)
         let _ = frame.show(true) && provide { std.mem.Arena } { sdl.Host.save(c_text(look.picture)) }
@@ -192,7 +187,7 @@ pub fn play(mut g: engine.Game, path: str, move files: watch.Files, look: Look, 
 }
 
 /// How long it takes to draw a frame, in thousandths of a millisecond, with the graphics card done with all of it. Nothing is shown.
-pub fn time_drawing(mut g: engine.Game, world: (f32, f32)) -> Option<u64> needs { sdl.Host, std.sys.Clock } {
+pub fn time_drawing(mut g: engine.Game, world: (f32, f32)) -> Option<u64> needs { sdl.Host, std.sys.Clock, rt.Code } {
     let _ = open((world.0 * 4.0, world.1 * 4.0), "", false) catch { _ => return .None }
     let shelf = Shelf { folder: "", letters: sdl.Host.letters() }
     let frame = Frame {}
@@ -213,7 +208,7 @@ const PLAIN: Color = Color { red: 200, green: 200, blue: 210 }
 const WRONG: Color = Color { red: 255, green: 140, blue: 130 }
 
 /// Put the game as it is now in the frame.
-fn Frame.paint(mut f: Frame, mut g: engine.Game, n: Numbers, look: Look, s: Shelf) needs { sdl.Host } {
+fn Frame.paint(mut f: Frame, mut g: engine.Game, n: Numbers, look: Look, s: Shelf) needs { sdl.Host, rt.Code } {
     f.spots.clear()
     f.runs.clear()
     let (width, height, density) = room()

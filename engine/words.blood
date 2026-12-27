@@ -1,136 +1,65 @@
-/// The rules of a game as its author writes them: a script, and what in it is for reading.
+/// What the game says: a `pub` function that gives a `String`, `fn title(the: { r: Round }) -> String`.
 ///
-/// A `pub` function that gives a `String` is what the game says: `fn title(the: { r: Round }) -> String`. It takes inputs, and `the` one
-/// thing as a system does. It's called once for a frame, and its text is where the window puts a text of that name.
+/// It takes inputs, and `the` one thing as a system does. It's called once for a frame, and its text is where the window puts a text of that
+/// name.
 namespace engine
-
-pub struct Rules { script: columns.Script, words: Words }
-
-struct Words { program: Option<embed.Program> = .None, all: Vec<Word> = [] }
 
 struct Word {
     name: str
-    takes: Vec<Given>
+    /// Its place in the script's readers.
+    reader: u64
+    inputs: Vec<str>
+    the: Option<The>
     /// Why it says nothing. Empty while it does.
     paused: str = ""
 }
 
-/// What a parameter gets: an input, or the components of the one thing by their names in it.
-enum Given { Input(str, columns.Kind), The(Vec<(str, str)>) }
+fn is_word(r: columns.Reader) -> bool { r.public && r.gives == "String" }
 
-/// The script in the file `path`. `files` gets what was read, also for one that is refused.
-pub fn Rules.open(path: str, mut files: watch.Files) -> Rules needs { std.sys.Fs } fails { bound.LoadError } {
-    let text = telos.load.read_file(path) catch { e => {
-        files.add(path, watch.content_of(path))
-        fail .Refused("$path: ${e.reason}")
-    } }
-    files.add_text(path, text)
-    match move (telos.load.load_text(path, move text, mut files) catch { e => fail .Refused("$path: ${e.reason}") }) {
-        .Linked(l) => Rules.of(move l)?
-        .Rejected(r) => fail refused(r)
-    }
-}
-
-/// The script `text`, which imports only the standard library.
-pub fn Rules.of_text(name: str, text: str) -> Rules fails { bound.LoadError } {
-    let texts: Map<str, str> = Map.new()
-    texts.insert(name.clone(), text.clone())
-    Rules.of(provide { modules.Host.Memory(move texts) } { modules.load_graph(name) catch { r => fail refused(r) } })?
-}
-
-fn refused(r: modules.Rejected) -> bound.LoadError { .Refused(std.text.join([r.sources.explain(d) for d in r.diagnostics], "\n")) }
-
-fn Rules.of(move linked: modules.Linked) -> Rules fails { bound.LoadError } {
-    let words = Words {}
-    for d in linked.program.decls {
-        let .Fn(f) = d else { continue }
-        let public = linked.declarations.any({ x => x.linked == f.name.name && x.visibility.is_public() })
-        if !public || !embed.is_entry(f) || !f.type_params.is_empty() || !(f.ret is .Some(t) && named(t) == "String") { continue }
-        words.all.push(word_of(f)?)
-    }
-    if !words.all.is_empty() {
-        let v = check.verify(linked.program)
-        if v.report.status == check.Status.Verified { words.program = .Some(embed.Program.from_checked(check.compile(v.elaborated(), v.report)) catch { e => fail .Refused(e.message()) }) }
-    }
-    // This has the word on what is wrong with the script.
-    Rules { script: columns.Script.of(move linked)?, words: move words }
-}
-
-fn named(t: ast.Type) -> str { if t.kind is .Name { name, args } && args.is_empty() { name.name.clone() } else { "" } }
-
-fn word_of(f: ast.FnDecl) -> Word fails { bound.LoadError } {
-    let takes: Vec<Given> = []
-    for p in f.params {
-        let name = p.name.name
-        if p.ty is .Some(t) {
-            if columns.kind_of(t) is .Some(k) {
-                takes.push(.Input(name.clone(), k))
-                continue
+fn words_of(s: columns.Script, inputs: Vec<(str, columns.Value)>) -> Vec<Word> fails { Refused } {
+    let out: Vec<Word> = []
+    for i in 0..s.readers.len() {
+        let r = s.readers[i]
+        if !is_word(r) { continue }
+        let w = Word { name: r.name.clone(), reader: i, inputs: [], the: .None }
+        for p in r.params { match p.takes {
+            .Argument(kind) => {
+                check_input(r.name, p.name, kind, inputs)?
+                w.inputs.push(p.name.clone())
             }
-            if name == "the" && t.kind is .Record { fields, rest } && rest.is_none() && fields.all({ x => named(x.ty) != "" }) {
-                takes.push(.The([(x.name.name.clone(), named(x.ty)) for x in fields]))
-                continue
-            }
-        }
-        fail .Refused("${f.name.name} gives a String, so it can take inputs and `the: { ... }`, and `$name` is neither")
+            .Records { shape, of } if p.name == "the" => w.the = .Some(The { shape: shape.clone(), of: of.clone() })
+            _ => fail Refused { why: "${r.name} gives a String, so it can take inputs and `the: { ... }`, and `${p.name}` is neither" }
+        } }
+        out.push(move w)
     }
-    Word { name: f.name.name.clone(), takes: move takes }
+    out
 }
-
-fn Words.has(w: Words, name: str) -> bool { w.all.any({ x => x.name == name }) }
-
-/// Check that there is what they take.
-fn Words.fit(w: Words, inputs: Vec<(str, columns.Value)>) fails { Refused } { for x in w.all { for t in x.takes { if t is .Input(name, kind) { check_input(x.name, name, kind, inputs)? } } } }
 
 /// What the game says now, by the names of its functions. One whose `the` isn't there says nothing.
-pub fn Game.say(mut g: Game) -> Vec<(str, str)> {
+pub fn Game.say(mut g: Game) -> Vec<(str, str)> needs { rt.Code } {
     let out: Vec<(str, str)> = []
-    for i in 0..g.words.all.len() {
-        if g.words.all[i].paused != "" { continue }
+    for i in 0..g.words.len() {
+        if g.words[i].paused != "" { continue }
         let said = try g.said(i)
         match said {
-            .Ok(text) => if text is .Some(t) { out.push((g.words.all[i].name.clone(), t.clone())) }
+            .Ok(text) => if text is .Some(t) { out.push((g.words[i].name.clone(), t.clone())) }
             .Err(Broke { why }) => {
-                g.words.all[i].paused = why.clone()
-                g.notes.push("${g.words.all[i].name} is paused: $why")
+                g.words[i].paused = why.clone()
+                g.notes.push("${g.words[i].name} is paused: $why")
             }
         }
     }
     out
 }
 
-fn Game.said(g: Game, i: u64) -> Option<str> fails { Broke } {
-    let arguments: Vec<embed.HostValue> = []
-    for t in g.words.all[i].takes { match t {
-        .Input(name, _) => for x in g.inputs { if x.0 == name { arguments.push(host_value(x.1)) } }
-        .The(of) => {
-            let .Some((j, row)) = g.world.only([x.1.clone() for x in of])? else { return .None }
-            let fields: Vec<(str, embed.HostValue)> = [(x.0.clone(), record(g.world.groups[j].table, row, x.1, "")) for x in of]
-            fields.sort_by({ a, b => a.0.cmp(b.0) })
-            arguments.push(.Record(move fields))
-        }
-    } }
-    let .Some(p) = g.words.program else { return .None }
-    match move (p.call(g.words.all[i].name, arguments) catch { e => fail Broke { why: e.message() } }) {
+fn Game.said(mut g: Game, i: u64) -> Option<str> needs { rt.Code } fails { Broke } {
+    let the = g.the_one(g.words[i].the)?
+    if the.is_none() && g.words[i].the.is_some() { return .None }
+    let one = columns.Table { len: 1 }
+    for x in the ?? [] { one.columns.push(columns.Column.filled(x.0.shape, x.0.field, x.1, 1)) }
+    let arguments = g.values_of(g.words[i].inputs)
+    match move (g.script.read(g.words[i].reader, one, 0, arguments) catch { e => fail Broke { why: e.why.clone() } }) {
         .String(s) => .Some(move s)
         _ => .None
     }
-}
-
-fn host_value(v: columns.Value) -> embed.HostValue { match v { .Float(x) => .Float(x), .Int(n) => embed.HostValue.int(n), .Bool(b) => .Bool(b) } }
-
-/// The record of a row in the fields of `shape` that start with `before`.
-fn record(t: columns.Table, row: u64, shape: str, before: str) -> embed.HostValue {
-    let fields: Vec<(str, embed.HostValue)> = []
-    for c in t.columns {
-        if c.shape != shape || !c.field.starts_with(before) { continue }
-        let rest = c.field[before.len()..].clone()
-        let dot = (try rest.find(".")).ok()
-        let name = if dot is .Some(d) { rest[..d].clone() } else { rest.clone() }
-        if fields.any({ x => x.0 == name }) { continue }
-        let v = if dot.is_some() { record(t, row, shape, "$before$name.") } else { host_value(c.get(row)) }
-        fields.push((move name, move v))
-    }
-    fields.sort_by({ a, b => a.0.cmp(b.0) })
-    .Record(move fields)
 }

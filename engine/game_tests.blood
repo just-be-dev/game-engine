@@ -41,14 +41,14 @@ fn changed(changes: Vec<(str, str)>) -> str {
     text
 }
 
-fn script(text: str) -> Rules fails { bound.LoadError } { Rules.of_text("rules", text)? }
+fn script(text: str) -> columns.Script fails { bound.LoadError } { columns.Script.of_text("rules", text)? }
 
 fn game(text: str) -> Game fails { bound.LoadError, Refused } { Game.new(script(text)?, [("dt", .Float(0.5))])? }
 
 /// Every value in the world, for telling whether anything moved.
 fn values(w: World) -> Vec<str> {
     let out: Vec<str> = []
-    for g in w.groups { for c in g.table.columns { for row in 0..g.table.len { out.push("${c.shape}.${c.field} ${shown(c.get(row))}") } } }
+    for g in w.groups { for c in g.table.columns { for row in 0..g.table.len { out.push("${c.shape}.${c.field} ${c.get(row).show()}") } } }
     out
 }
 
@@ -220,11 +220,10 @@ test "five saves while it runs" {
 
 fn five_saves(path: str) needs { std.sys.Fs, std.sys.Clock, std.tasks.Tasks, rt.Code } fails { Refused, NotMade, std.sys.IoError } {
     std.sys.write_text(path, RULES)?
-    let files = watch.Files.new()
-    let g = Game.open(path, [("dt", .Float(0.5))], mut files)?
+    let (g, saves) = Game.open(path, [("dt", .Float(0.5))])?
     let first = g.spawn("walker", [.Float(0.0), .Float(0.0)])?
     for _ in 1..2000 { let _ = g.spawn("walker", [.Float(0.0), .Float(0.0)])? }
-    let saves: Vec<str> = [
+    let versions: Vec<str> = [
         changed([("p.x + v.x * dt", "p.x + v.x * dt * 2.0")])
         changed([("h.poison * dt", "h.posion * dt")])
         changed(ARMOR[..].to_vec())
@@ -236,9 +235,9 @@ fn five_saves(path: str) needs { std.sys.Fs, std.sys.Clock, std.tasks.Tasks, rt.
     // What each save has to bring about before the next.
     let signs = ["new rules", "has no field posion", "Health.armor is new", "sicken is paused", "new rules"]
     let waiting = false
-    play(mut g, path, move files) { mut g => {
+    play(mut g, move saves) { mut g => {
         if !waiting && save < 5 {
-            let _ = try std.sys.write_text(path, saves[save])
+            let _ = try std.sys.write_text(path, versions[save])
             waiting = true
         }
         for n in g.take_notes() {

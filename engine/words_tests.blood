@@ -149,6 +149,6 @@ test "what doesn't fit is refused by name" {
     provide { std.tasks.PoolTasks } {
         assert refusal("type A = { n: Int }\neffect Sound = | Pop(size: Float) -> ()\npub fn f(a: A) -> () requires Sound { Sound.Pop(1.0) }")? == "Sound.Pop can take `volume: Float` and `pitch: Float`, and nothing else"
         assert refusal("pub fn title(what: Int) -> String { \"{what}\" }")?.starts_with("title takes `what: Int`, and the engine has ")
-        assert (try script("type A = { n: Int }\npub fn title(a: A) -> String { \"{a.n}\" }")).is_err()
+        assert refusal("type A = { n: Int }\npub fn title(a: A) -> String { \"{a.n}\" }")? == "title gives a String, so it can take inputs and `the: { ... }`, and `a` is neither"
     }
 }

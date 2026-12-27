@@ -20,7 +20,7 @@ pub fn steer(p: Position, s: Steered, steer_x: Float) -> Position {
 "
 
 fn game(rules: str) -> engine.Game fails { engine.Refused } {
-    let s = engine.Rules.of_text("rules.telos", rules) catch { e => fail engine.Refused { why: e.message() } }
+    let s = columns.Script.of_text("rules.telos", rules) catch { e => fail engine.Refused { why: e.message() } }
     engine.Game.new(move s, [("steer_x", .Float(0.0))])?
 }
 

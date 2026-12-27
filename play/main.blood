@@ -15,13 +15,12 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Cloc
     }
     let path = "${w.folder}/rules.telos"
     provide { std.tasks.PoolTasks, rt.Code.None, sdl.Host } {
-        let files = watch.Files.new()
-        let g = open(path, mut files) catch { engine.Refused { why } => {
+        let (g, saves) = open(path) catch { engine.Refused { why } => {
             std.sys.Stdio.eprintln(why)
             return 1
         } }
         let told: u64 = 0
-        window.play(mut g, path, move files, window.Look { title: std.path.file_name(w.folder) ?? w.folder, world: WORLD, picture: w.picture.clone(), numbers: w.numbers }) { mut g, now => {
+        window.play(mut g, path, move saves, window.Look { title: std.path.file_name(w.folder) ?? w.folder, world: WORLD, picture: w.picture.clone(), numbers: w.numbers }) { mut g, now => {
             let (x, y) = now.keys.steer()
             steer(mut g, x, y, now.keys.go())
             for n in g.take_notes() { std.sys.Stdio.eprintln("${g.ticks / 60} s: $n") }
@@ -39,8 +38,8 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Cloc
 }
 
 /// The game whose rules are in `path`. A rule can take each of these by its name.
-pub fn open(path: str, mut files: watch.Files) -> engine.Game needs { std.sys.Fs } fails { engine.Refused } {
-    engine.Game.open(path, [("dt", .Float(1.0 / 60.0)), ("tick", .Int(0)), ("steer_x", .Float(0.0)), ("steer_y", .Float(0.0)), ("go", .Bool(false))], mut files)?
+pub fn open(path: str) -> (engine.Game, bound.Saves<columns.Script>) needs { std.sys.Fs } fails { engine.Refused } {
+    engine.Game.open(path, [("dt", .Float(1.0 / 60.0)), ("tick", .Int(0)), ("steer_x", .Float(0.0)), ("steer_y", .Float(0.0)), ("go", .Bool(false))])?
 }
 
 /// Say what the player does, before a tick.

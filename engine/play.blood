@@ -1,85 +1,27 @@
 /// The loop: a tick for every frame, and new versions of the script as soon as they're saved.
 namespace engine
 
-/// A script that was saved, checked: ready, or why it isn't.
-enum Saved { Ready(Rules), Broken(str) }
-
 pub const FRAME_NS: u64 = 16_666_667
 
-/// Start the game in the file `path`. `files` gets what was read, for `play`.
-pub fn Game.open(path: str, move inputs: Vec<(str, columns.Value)>, mut files: watch.Files) -> Game needs { std.sys.Fs } fails { Refused } {
-    let r = Rules.open(path, mut files) catch { e => fail Refused { why: e.message() } }
-    Game.new(move r, move inputs)?
+/// Start the game in the file `path`. `play` has it go on with what is saved there.
+pub fn Game.open(path: str, move inputs: Vec<(str, columns.Value)>) -> (Game, bound.Saves<columns.Script>) needs { std.sys.Fs } fails { Refused } {
+    let (script, saves) = bound.Saves.open<columns.Script>(path) catch { e => fail Refused { why: e.message() } }
+    (Game.new(move script, move inputs)?, move saves)
 }
 
 /// Tick 60 times a second until `frame`, which is called after each tick, gives false.
 ///
-/// The files are watched and checked beside the game, so a frame only waits for the change from one script to the other.
-pub fn play(mut g: Game, path: str, move files: watch.Files, frame: |mut Game| -> bool) needs { std.sys.Fs, std.sys.Clock, std.tasks.Tasks, rt.Code } {
-    let saves = Saves.new(move files)
-    scope {
-        let watcher = fork { saves.look(path) }
+/// What is saved is checked beside the game, so a frame only waits for the change from one script to the other.
+pub fn play(mut g: Game, move saves: bound.Saves<columns.Script>, frame: |mut Game| -> bool) needs { std.sys.Fs, std.sys.Clock, std.tasks.Tasks, rt.Code } {
+    saves.beside { mut saves =>
         let due = std.perf.now_ns()
         loop {
-            g.take(saves)
+            g.take(mut saves)
             g.tick()
             if !frame(mut g) { break }
             due += FRAME_NS
             let now = std.perf.now_ns()
             if now < due { std.time.sleep(std.time.nanos(due - now)) } else { due = now }
         }
-        saves.stop()
-        let _ = std.tasks.Task.join(move watcher)
     }
-    Saves.release(move saves)
-}
-
-/// What an author saves while a game runs. `look` belongs in a task of its own, and `Game.take` in the loop of the game.
-pub struct Saves {
-    ready: std.sync.Channel<Saved>
-    over: std.sync.Atomic<bool>
-    /// A task is handed what it owns through a channel.
-    files: std.sync.Channel<watch.Files>
-}
-
-/// Watch `files`, as they were when the game read them.
-pub fn Saves.new(move files: watch.Files) -> Saves {
-    let s = Saves { ready: std.sync.Channel.new(1), over: std.sync.Atomic.new(false), files: std.sync.Channel.new(1) }
-    let _ = s.files.try_send(move files)
-    s
-}
-
-/// Look for changes and check them, until `stop`.
-pub fn Saves.look(s: Saves, path: str) needs { std.sys.Fs, std.sys.Clock } {
-    let files = s.files.recv() ?? { return }
-    while !s.over.load(.Acquire) {
-        if files.changed() {
-            files = watch.Files.new()
-            let x: Saved = match move (try Rules.open(path, mut files)) { .Ok(s) => .Ready(move s), .Err(e) => .Broken(e.message()) }
-            // Fails only once the game is over.
-            let _ = s.ready.send(move x)
-        }
-        std.time.sleep(std.time.millis(10))
-    }
-}
-
-pub fn Saves.stop(s: Saves) {
-    s.over.store(true, .Release)
-    std.sync.Channel.close(s.ready)
-}
-
-pub fn Saves.release(move s: Saves) {
-    let Saves { ready, files, .. } = move s
-    std.sync.Channel.release(move ready)
-    std.sync.Channel.release(move files)
-}
-
-/// Go on with what was saved, if something was.
-pub fn Game.take(mut g: Game, s: Saves) needs { rt.Code } {
-    let .Some(x) = s.ready.try_recv().ok() else { return }
-    g.broken = match move x {
-        .Ready(s) => match (try g.update(move s)) { .Ok(_) => "", .Err(e) => e.why.clone() }
-        .Broken(why) => why
-    }
-    g.notes.push(if g.broken == "" { "new rules" } else { "the old rules go on: ${g.broken}" })
 }

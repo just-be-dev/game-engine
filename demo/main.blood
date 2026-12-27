@@ -43,20 +43,19 @@ fn wanted(args: Vec<str>) -> Option<Wanted> {
     .Some(move w)
 }
 
-fn start(w: Wanted, mut files: watch.Files) -> engine.Game needs { std.sys.Fs, rt.Code } fails { engine.Refused, engine.NotMade } {
-    let g = engine.Game.open(w.path, [("dt", .Float(1.0 / 60.0)), ("steer_x", .Float(0.0)), ("steer_y", .Float(0.0))], mut files)?
+fn start(w: Wanted) -> (engine.Game, bound.Saves<columns.Script>) needs { std.sys.Fs, rt.Code } fails { engine.Refused, engine.NotMade } {
+    let (g, saves) = engine.Game.open(w.path, [("dt", .Float(1.0 / 60.0)), ("steer_x", .Float(0.0)), ("steer_y", .Float(0.0))])?
     let r = std.rand.seeded(1)
     for _ in 0..w.walkers {
         let _ = g.spawn("walker", [.Float(r.range_f64(0.0, 400.0)), .Float(r.range_f64(0.0, 300.0)), .Float(r.range_f64(-15.0, 15.0)), .Float(r.range_f64(-15.0, 15.0))])?
     }
     // After the others, so it's drawn on top.
     let _ = g.spawn("player", [])?
-    g
+    (move g, move saves)
 }
 
 fn run(w: Wanted) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.tasks.Tasks, rt.Code, sdl.Host } fails { std.sys.IoError } {
-    let files = watch.Files.new()
-    let g = start(w, mut files) catch { engine.Refused { why } | engine.NotMade { why } => {
+    let (g, saves) = start(w) catch { engine.Refused { why } | engine.NotMade { why } => {
         std.sys.Stdio.eprintln(why)
         return 1
     } }
@@ -85,7 +84,7 @@ fn run(w: Wanted) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.ta
         let seconds = if w.seconds == 0 { 60 } else { w.seconds }
         let last = std.perf.now_ns()
         let longest: u64 = 0
-        engine.play(mut g, w.path, move files) { mut g => {
+        engine.play(mut g, move saves) { mut g => {
             let now = std.perf.now_ns()
             longest = std.num.max(longest, now - last)
             last = now
@@ -100,7 +99,7 @@ fn run(w: Wanted) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.ta
     }
     std.sys.Stdio.eprintln("Steer with the arrow keys, WASD or a gamepad.")
     let told: u64 = 0
-    window.play(mut g, w.path, move files, window.Look { title: "Walkers", world: WORLD, numbers: true, picture: w.picture.clone() }) { mut g, now => {
+    window.play(mut g, w.path, move saves, window.Look { title: "Walkers", world: WORLD, numbers: true, picture: w.picture.clone() }) { mut g, now => {
         let (x, y) = now.keys.steer()
         g.set("steer_x", .Float(x))
         g.set("steer_y", .Float(y))
