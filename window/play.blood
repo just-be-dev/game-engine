@@ -165,7 +165,7 @@ pub fn play(mut g: engine.Game, path: str, move files: watch.Files, look: Look, 
             if c.frame(after, g.took_ns, ticking, drawing, after - before - drawing) is .Some(x) { now.numbers = x }
             let ticks = steps.due(std.perf.now_ns())
             while ticks == 0 {
-                std.time.sleep(std.time.nanos(steps.wait()))
+                sdl.Host.wait(steps.wait())
                 ticks = steps.due(std.perf.now_ns())
             }
             if !now.keys.look() || !turn(mut g, now) { break }

@@ -208,6 +208,8 @@ static void stay_awake(void) {
 uint32_t host_open(uint32_t width, uint32_t height, const char *title, bool shown) {
     SDL_SetMainReady();
     SDL_SetAppMetadata(title, NULL, NULL);
+    // Without this, a window that's opened from a terminal can stay behind the others on a Mac.
+    SDL_SetHint(SDL_HINT_MAC_BACKGROUND_APP, shown ? "0" : "1");
 #ifdef SDL_PLATFORM_LINUX
     // This works without a screen, too.
     if (!shown) SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "offscreen");
@@ -448,3 +450,5 @@ void host_play(int32_t sound, float volume, float pitch) {
     SDL_PutAudioStreamData(v, s->data, (int)s->length);
     SDL_FlushAudioStream(v);
 }
+
+void host_wait(uint64_t ns) { SDL_DelayPrecise(ns); }
