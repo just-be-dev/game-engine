@@ -1,0 +1,119 @@
+namespace town
+
+const GLOW: str = "games/glow"
+
+fn go_on(mut g: engine.Game, mut t: Town, ticks: u64) needs { rt.Code, std.tasks.Tasks } {
+    for _ in 0..ticks {
+        g.tick()
+        t.tick(mut g)
+    }
+}
+
+/// The number in a field of the first building with this component.
+fn first(g: engine.Game, component: str, of: str, field: str) -> i64 {
+    for w in g.world.groups { if w.entities.len() > 0 && w.components.contains(component) { return number(g, w.entities[0], of, field) } }
+    -1
+}
+
+test "roads cross, go along what is there, and are taken away with what waits on them" {
+    provide { std.sys.SystemFs, std.tasks.PoolTasks, rt.Code.None } {
+        let (g, t) = open(GLOW, mut watch.Files.new())?
+        assert g.take_notes() == [] && t.goods.is_empty()
+        t.lay(mut g, (10, 5), (10, 11))?
+        assert t.roads.len() == 2 && t.flags[t.roads[0].ends.1].roads.len() == 2
+        // Across it.
+        t.lay(mut g, (8, 7), (12, 7))?
+        let .Flag(f) = t.at(10, 7) else {
+            assert false
+            return
+        }
+        assert t.flags[f].roads.len() == 4
+        // It's there already.
+        let n = t.roads.len()
+        t.lay(mut g, (10, 7), (10, 11))?
+        assert t.roads.len() == n
+        assert (try t.lay(mut g, (10, 7), (0, 0))).is_err()
+        t.clear(mut g, 10, 7)
+        assert t.at(10, 7) is .Nothing && t.at(9, 7) is .Nothing && t.at(10, 5) is .Flag(_)
+        go_on(mut g, mut t, 10)
+        assert t.goods == ["log", "board", "food", "ore", "jar"]
+    }
+}
+
+test "goods go from where they are to where they're wanted, and none gets lost" {
+    provide { std.sys.SystemFs, std.tasks.PoolTasks, rt.Code.None } {
+        let (g, t) = open(GLOW, mut watch.Files.new())?
+        let mill = t.build(mut g, "sawmill", 9, 5)?
+        assert (try t.build(mut g, "mine", 12, 5)) is .Err(No { why }) && why == "It can't stand on this ground."
+        assert (try t.build(mut g, "farm", 9, 5)).is_err()
+        go_on(mut g, mut t, 300)
+        // There's no road to it.
+        assert number(g, mill, "Site", "left") == 2
+        t.lay(mut g, (6, 8), (9, 6))?
+        go_on(mut g, mut t, 600)
+        assert number(g, mill, "Site", "left") == 0 && first(g, "Storehouse", "Out", "board") == 16
+        let farm = t.build(mut g, "farm", 12, 5)?
+        t.lay(mut g, (12, 6), (9, 6))?
+        go_on(mut g, mut t, 60)
+        let sent = 16 - first(g, "Storehouse", "Out", "board")
+        assert sent > 0
+        // Without the farm, what is on the way to it is gone.
+        t.clear(mut g, 12, 5)
+        assert g.world.find(farm).is_none() && t.parcels.all({ p => p.gone })
+        go_on(mut g, mut t, 60)
+        assert g.trouble() == [] && t.jams() == (0, 0)
+    }
+}
+
+/// Let the program play these steps to the end. Gives how it ended, and after how many seconds.
+fn played(plan: str) -> (i64, u64) needs { std.sys.Fs, rt.Code, std.tasks.Tasks } fails { No } {
+    let (g, t) = open(GLOW, mut watch.Files.new())?
+    let p = Plan.of(read("$GLOW/plans/$plan.txt")?)?
+    while over(g) == 0 && t.ticks < 60 * 600 {
+        p.step(mut t, mut g)
+        go_on(mut g, mut t, 1)
+    }
+    if !g.trouble().is_empty() || !g.take_notes().is_empty() { fail No { why: "$plan doesn't go well" } }
+    (over(g), t.ticks / 60)
+}
+
+test "magic everywhere loses" {
+    provide { std.sys.SystemFs, std.tasks.PoolTasks, rt.Code.None } {
+        assert played("all")?.0 == 2
+    }
+}
+
+test "the mouse builds, lays the road that belongs to it, and kindles" {
+    provide { std.sys.SystemFs, std.tasks.PoolTasks, rt.Code.None } {
+        let (g, t) = open(GLOW, mut watch.Files.new())?
+        let h = Hand {}
+        let now = window.Now {}
+        h.turn(mut t, mut g, mut now)
+        assert [b.name.clone() for b in now.buttons] == ["road", "woodcutter", "sawmill", "farm", "mine", "washhouse", "take away"]
+        h.choose(2)
+        point(mut h, mut t, mut g, mut now, 9, 5)
+        assert t.building(9, 5).is_some() && h.from == .Some((9, 6))
+        // A click on a building is one on its flag.
+        point(mut h, mut t, mut g, mut now, 6, 7)
+        assert h.tool.is_none() && t.at(6, 8) is .Flag(f) && t.flags[f].roads.len() == 1
+        go_on(mut g, mut t, 600)
+        assert first(g, "Sawmill", "Kindle", "on") == 0
+        point(mut h, mut t, mut g, mut now, 9, 5)
+        assert now.hint[0] == "sawmill" && now.hint[1].starts_with("waits for logs")
+        // Once, however many ticks there are.
+        go_on(mut g, mut t, 4)
+        assert first(g, "Sawmill", "Kindle", "on") == 1
+        // What was on the map stays.
+        h.choose(6)
+        point(mut h, mut t, mut g, mut now, 6, 7)
+        point(mut h, mut t, mut g, mut now, 9, 5)
+        assert t.building(6, 7).is_some() && t.building(9, 5).is_none()
+    }
+}
+
+/// Click in the middle of a cell.
+fn point(mut h: Hand, mut t: Town, mut g: engine.Game, mut now: window.Now, x: u64, y: u64) needs { rt.Code } {
+    let (px, py) = t.middle_of(x, y)
+    now.mouse = window.Mouse.over(px, py, true)
+    h.turn(mut t, mut g, mut now)
+}

@@ -2,6 +2,8 @@
 ///
 /// A `pub` function that gives a `String` is what the game says: `fn title(the: { r: Round }) -> String`. It takes inputs, and `the` one
 /// thing as a system does. It's called once for a frame, and its text is where the window puts a text of that name.
+///
+/// One that takes components, like `fn about(h: Health) -> String`, says something of a thing that has them (`Game.about`).
 namespace engine
 
 pub struct Rules { script: columns.Script, words: Words }
@@ -16,7 +18,7 @@ struct Word {
 }
 
 /// What a parameter gets: an input, or the components of the one thing by their names in it.
-enum Given { Input(str, columns.Kind), The(Vec<(str, str)>) }
+enum Given { Input(str, columns.Kind), The(Vec<(str, str)>), Own(str) }
 
 /// The script in the file `path`. `files` gets what was read, also for one that is refused.
 pub fn Rules.open(path: str, mut files: watch.Files) -> Rules needs { std.sys.Fs } fails { bound.LoadError } {
@@ -67,12 +69,16 @@ fn word_of(f: ast.FnDecl) -> Word fails { bound.LoadError } {
                 takes.push(.Input(name.clone(), k))
                 continue
             }
+            if named(t) != "" {
+                takes.push(.Own(named(t)))
+                continue
+            }
             if name == "the" && t.kind is .Record { fields, rest } && rest.is_none() && fields.all({ x => named(x.ty) != "" }) {
                 takes.push(.The([(x.name.name.clone(), named(x.ty)) for x in fields]))
                 continue
             }
         }
-        fail .Refused("${f.name.name} gives a String, so it can take inputs and `the: { ... }`, and `$name` is neither")
+        fail .Refused("${f.name.name} gives a String, so it can take inputs, components and `the: { ... }`, and `$name` is none of them")
     }
     Word { name: f.name.name.clone(), takes: move takes }
 }
@@ -80,14 +86,20 @@ fn word_of(f: ast.FnDecl) -> Word fails { bound.LoadError } {
 fn Words.has(w: Words, name: str) -> bool { w.all.any({ x => x.name == name }) }
 
 /// Check that there is what they take.
-fn Words.fit(w: Words, inputs: Vec<(str, columns.Value)>) fails { Refused } { for x in w.all { for t in x.takes { if t is .Input(name, kind) { check_input(x.name, name, kind, inputs)? } } } }
+fn Words.fit(w: Words, s: columns.Script, inputs: Vec<(str, columns.Value)>) fails { Refused } {
+    for x in w.all { for t in x.takes { match t {
+        .Input(name, kind) => check_input(x.name, name, kind, inputs)?
+        .Own(c) => if s.shape(c).is_none() { fail Refused { why: "${x.name} takes a $c, and that's no component" } }
+        .The(_) => {}
+    } } }
+}
 
 /// What the game says now, by the names of its functions. One whose `the` isn't there says nothing.
 pub fn Game.say(mut g: Game) -> Vec<(str, str)> {
     let out: Vec<(str, str)> = []
     for i in 0..g.words.all.len() {
-        if g.words.all[i].paused != "" { continue }
-        let said = try g.said(i)
+        if g.words.all[i].paused != "" || g.words.all[i].takes.any({ t => t is .Own(_) }) { continue }
+        let said = try g.said(i, .None)
         match said {
             .Ok(text) => if text is .Some(t) { out.push((g.words.all[i].name.clone(), t.clone())) }
             .Err(Broke { why }) => {
@@ -99,7 +111,23 @@ pub fn Game.say(mut g: Game) -> Vec<(str, str)> {
     out
 }
 
-fn Game.said(g: Game, i: u64) -> Option<str> fails { Broke } {
+/// What the script says of a thing: the text of every function that takes components which this one has.
+pub fn Game.about(mut g: Game, e: Entity) -> Vec<str> {
+    let out: Vec<str> = []
+    let .Some(at) = g.world.find(e) else { return out }
+    for i in 0..g.words.all.len() {
+        let w = g.words.all[i]
+        if w.paused != "" || !w.takes.any({ t => t is .Own(_) }) || !w.takes.all({ t => if t is .Own(c) { g.world.groups[at.0].components.contains(c) } else { true } }) { continue }
+        let said = try g.said(i, .Some(at))
+        match said {
+            .Ok(text) => if text is .Some(t) { out.push(t.clone()) }
+            .Err(Broke { why }) => g.words.all[i].paused = why.clone()
+        }
+    }
+    out
+}
+
+fn Game.said(g: Game, i: u64, own: Option<(u64, u64)>) -> Option<str> fails { Broke } {
     let arguments: Vec<embed.HostValue> = []
     for t in g.words.all[i].takes { match t {
         .Input(name, _) => for x in g.inputs { if x.0 == name { arguments.push(host_value(x.1)) } }
@@ -108,6 +136,10 @@ fn Game.said(g: Game, i: u64) -> Option<str> fails { Broke } {
             let fields: Vec<(str, embed.HostValue)> = [(x.0.clone(), record(g.world.groups[j].table, row, x.1, "")) for x in of]
             fields.sort_by({ a, b => a.0.cmp(b.0) })
             arguments.push(.Record(move fields))
+        }
+        .Own(c) => {
+            let .Some((j, row)) = own else { return .None }
+            arguments.push(record(g.world.groups[j].table, row, c, ""))
         }
     } }
     let .Some(p) = g.words.program else { return .None }

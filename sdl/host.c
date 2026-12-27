@@ -57,6 +57,7 @@ static struct {
     SDL_Gamepad *pad;
     uint32_t pressed[KEYS];
     uint32_t pressed_count;
+    uint32_t clicked;
 } host;
 
 const char *host_error(void) { return SDL_GetError(); }
@@ -276,11 +277,16 @@ bool host_look(void) {
     SDL_Event e;
     bool on = true;
     host.pressed_count = 0;
+    host.clicked = 0;
     while (SDL_PollEvent(&e)) switch (e.type) {
         case SDL_EVENT_QUIT: on = false; break;
         case SDL_EVENT_KEY_DOWN:
             // What is held with Command or Control is for the system.
             if (!e.key.repeat && !(e.key.mod & (SDL_KMOD_GUI | SDL_KMOD_CTRL)) && host.pressed_count < KEYS) host.pressed[host.pressed_count++] = e.key.scancode;
+            break;
+        case SDL_EVENT_MOUSE_BUTTON_DOWN:
+            if (e.button.button == SDL_BUTTON_LEFT) host.clicked |= 1;
+            if (e.button.button == SDL_BUTTON_RIGHT) host.clicked |= 2;
             break;
         case SDL_EVENT_GAMEPAD_ADDED:
             if (!host.pad) host.pad = SDL_OpenGamepad(e.gdevice.which);
@@ -452,3 +458,8 @@ void host_play(int32_t sound, float volume, float pitch) {
 }
 
 void host_wait(uint64_t ns) { SDL_DelayPrecise(ns); }
+
+uint32_t host_mouse(float at[2]) {
+    SDL_GetMouseState(&at[0], &at[1]);
+    return host.clicked;
+}

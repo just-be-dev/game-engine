@@ -1,0 +1,554 @@
+/// A settlement: ground in cells, buildings, and roads between flags, on which carriers hand goods on to each other.
+///
+/// The script says what there is. The numbers in its `Out` are what a building gives away, those in `In` are what it has to use, and those in
+/// `Want` are how much of each it wants to have, so its fields are the goods. This part takes goods from the one's `Out` to the other's `In`.
+/// What a building does with them, and everything about the ground, is for the script's rules.
+namespace town
+
+pub struct Town {
+    pub wide: u64
+    pub high: u64
+    /// How wide a cell is in the world.
+    pub cell: f64
+    cells: Vec<At>
+    ground: Vec<engine.Entity>
+    flags: Vec<Flag> = []
+    roads: Vec<Road> = []
+    parcels: Vec<Parcel> = []
+    /// The names of the goods, as in the script of this `version`.
+    goods: Vec<str> = []
+    version: u64 = 0
+    ticks: u64 = 0
+    /// The buildings that were on the map, which stay.
+    fixed: Vec<engine.Entity> = []
+}
+
+/// What stands on a cell.
+@derive(Copy)
+enum At { Nothing, Flag(u64), Road(u64), Building(engine.Entity) }
+
+/// Where roads meet, and goods wait. A building's flag is the cell below it.
+struct Flag {
+    x: u64
+    y: u64
+    entity: engine.Entity
+    building: Option<engine.Entity> = .None
+    roads: Vec<u64> = []
+    /// The parcels that wait here, the first one first.
+    waiting: Vec<u64> = []
+    gone: bool = false
+}
+
+/// Between two flags, with a carrier who only walks here.
+struct Road {
+    /// From the flag at its start to the one at its end, both included.
+    path: Vec<(u64, u64)>
+    ends: (u64, u64)
+    entities: Vec<engine.Entity>
+    carrier: engine.Entity
+    /// How far the carrier is, in cells from the start.
+    at: f64
+    holds: Option<u64> = .None
+    /// The carrier walks to the end, or to the start.
+    onward: bool = true
+    gone: bool = false
+}
+
+/// One piece of a good, under way.
+struct Parcel {
+    good: str
+    entity: engine.Entity
+    to: engine.Entity
+    /// The road it takes next, while it waits. None if there is no way now.
+    next: Option<u64> = .None
+    gone: bool = false
+}
+
+/// More goods don't fit at a flag. That's where a jam starts.
+pub const ROOM: u64 = 8
+
+/// A new road gets a flag after so many cells.
+const STRETCH: u64 = 3
+
+/// Why something can't be done, to show to the player.
+pub struct No { pub why: str }
+
+/// The settlement in `map`: lines that say what a letter stands for, like `T forest`, an empty line, and then the rows. Each letter is made
+/// by the script's functions of those names, the ground first.
+pub fn Town.new(mut g: engine.Game, map: str, cell: f64) -> Town needs { rt.Code } fails { No } {
+    let means: Vec<(str, Vec<str>)> = []
+    let rows: Vec<str> = []
+    let head = true
+    for line in std.text.split(map, "\n") {
+        if head {
+            if line == "" {
+                head = false
+                continue
+            }
+            let words = [w.clone() for w in std.text.split(line, " ") if w != ""]
+            means.push((words[0].clone(), [w.clone() for w in words[1..]]))
+        } else if line != "" { rows.push(line.clone()) }
+    }
+    if rows.is_empty() { fail No { why: "the map has no rows" } }
+    let t = Town { wide: rows[0].len(), high: rows.len(), cell, cells: [], ground: [] }
+    let later: Vec<(str, u64, u64)> = []
+    for y in 0..t.high {
+        if rows[y].len() != t.wide { fail No { why: "row ${y + 1} of the map isn't as long as the first" } }
+        for x in 0..t.wide {
+            let letter = rows[y][x..x + 1].clone()
+            let .Some(i) = means.find_index({ m => m.0 == letter }) else { fail No { why: "the map doesn't say what $letter is" } }
+            if means[i].1.is_empty() { fail No { why: "the map doesn't say what $letter is" } }
+            t.ground.push(t.make(mut g, means[i].1[0], x, y)?)
+            t.cells.push(.Nothing)
+            for name in means[i].1[1..] { later.push((name.clone(), x, y)) }
+        }
+    }
+    for l in later {
+        let e = t.build(mut g, l.0, l.1, l.2)?
+        t.fixed.push(e)
+    }
+    t
+}
+
+fn Town.make(t: Town, mut g: engine.Game, name: str, x: u64, y: u64) -> engine.Entity needs { rt.Code } fails { No } {
+    let (px, py) = t.middle_of(x, y)
+    g.spawn(name, [.Float(px), .Float(py)]) catch { e => fail No { why: "${e.why}" } }
+}
+
+/// The middle of a cell, in the world.
+pub fn Town.middle_of(t: Town, x: u64, y: u64) -> (f64, f64) { ((x.to_f64() + 0.5) * t.cell, (y.to_f64() + 0.5) * t.cell) }
+
+/// The cell at a place in the world.
+pub fn Town.cell_of(t: Town, x: f64, y: f64) -> Option<(u64, u64)> {
+    if x < 0.0 || y < 0.0 { return .None }
+    let (cx, cy) = ((x / t.cell).to_u64(), (y / t.cell).to_u64())
+    if cx < t.wide && cy < t.high { .Some((cx, cy)) } else { .None }
+}
+
+fn Town.at(t: Town, x: u64, y: u64) -> At { t.cells[y * t.wide + x] }
+
+/// The building on a cell.
+pub fn Town.building(t: Town, x: u64, y: u64) -> Option<engine.Entity> { if t.at(x, y) is .Building(e) { .Some(e) } else { .None } }
+
+fn number(g: engine.Game, e: engine.Entity, component: str, field: str) -> i64 { match g.world.get(e, component, field) { .Some(.Int(n)) => n, .Some(.Bool(b)) => if b { 1 } else { 0 }, .Some(.Float(x)) => x.to_i64(), .None => 0 } }
+
+/// Add to a number of an entity.
+fn add(mut g: engine.Game, e: engine.Entity, component: str, field: str, n: i64) { let _ = g.world.set(e, component, field, .Int(number(g, e, component, field) + n)) }
+
+/// A road can go here: it's open ground, with nothing on it.
+fn Town.open(t: Town, g: engine.Game, x: u64, y: u64) -> bool { t.at(x, y) is .Nothing && number(g, t.ground[y * t.wide + x], "Ground", "open") == 1 }
+
+/// Why the script's building `name`, one that stands on ground of the kind `on`, can't be here.
+pub fn Town.why_not(t: Town, g: engine.Game, on: i64, x: u64, y: u64) -> Option<str> {
+    if !(t.at(x, y) is .Nothing) { return .Some("There's something here already.") }
+    if number(g, t.ground[y * t.wide + x], "Ground", "kind") != on { return .Some("It can't stand on this ground.") }
+    if y + 1 == t.high { return .Some("Its flag needs the cell below.") }
+    if !(t.at(x, y + 1) is .Flag(_)) && !(t.at(x, y + 1) is .Road(_)) && !t.open(g, x, y + 1) { return .Some("Its flag needs the cell below.") }
+    if t.at(x, y + 1) is .Flag(f) && t.flags[f].building.is_some() { return .Some("That flag has a building already.") }
+    .None
+}
+
+/// Put up what the script's function `name` gives, with a flag below it.
+pub fn Town.build(mut t: Town, mut g: engine.Game, name: str, x: u64, y: u64) -> engine.Entity needs { rt.Code } fails { No } {
+    let e = t.make(mut g, name, x, y)?
+    if t.why_not(g, number(g, e, "Site", "on"), x, y) is .Some(why) {
+        let _ = g.world.remove(e)
+        fail No { why }
+    }
+    let f = t.flag(mut g, x, y + 1)?
+    t.flags[f].building = .Some(e)
+    t.cells[y * t.wide + x] = .Building(e)
+    t.find_ways()
+    e
+}
+
+/// The flag on this cell, a new one if there is none yet. One on a road cuts it in two.
+pub fn Town.flag(mut t: Town, mut g: engine.Game, x: u64, y: u64) -> u64 needs { rt.Code } fails { No } {
+    if t.at(x, y) is .Flag(f) { return f }
+    let on: Option<u64> = if t.at(x, y) is .Road(r) { .Some(r) } else { .None }
+    if on.is_none() && !t.open(g, x, y) { fail No { why: "No flag can be here." } }
+    let e = t.make(mut g, "flag", x, y)?
+    let f = t.flags.len()
+    t.flags.push(Flag { x, y, entity: e })
+    if on is .Some(r) {
+        let path = t.roads[r].path.clone()
+        let ends = t.roads[r].ends
+        t.close(mut g, r)
+        t.cells[y * t.wide + x] = .Flag(f)
+        let k = path.find_index({ c => c == (x, y) }) ?? 0
+        t.open_road(mut g, [c for c in path[..k + 1]], ends.0, f)?
+        t.open_road(mut g, [c for c in path[k..]], f, ends.1)?
+    }
+    t.cells[y * t.wide + x] = .Flag(f)
+    t.find_ways()
+    f
+}
+
+/// A road between two flags that are there, over free cells.
+fn Town.open_road(mut t: Town, mut g: engine.Game, move path: Vec<(u64, u64)>, a: u64, b: u64) needs { rt.Code } fails { No } {
+    let r = t.roads.len()
+    let entities: Vec<engine.Entity> = []
+    for c in path[1..path.len() - 1] {
+        entities.push(t.make(mut g, "road", c.0, c.1)?)
+        t.cells[c.1 * t.wide + c.0] = .Road(r)
+    }
+    let middle = path[path.len() / 2]
+    let carrier = t.make(mut g, "carrier", middle.0, middle.1)?
+    let at = (path.len() / 2).to_f64()
+    t.roads.push(Road { path: move path, ends: (a, b), entities: move entities, carrier, at })
+    t.flags[a].roads.push(r)
+    t.flags[b].roads.push(r)
+}
+
+/// Take a road out, with its carrier. What the carrier holds stays at a flag.
+fn Town.close(mut t: Town, mut g: engine.Game, r: u64) {
+    if t.roads[r].gone { return }
+    t.roads[r].gone = true
+    for e in t.roads[r].entities.clone() { let _ = g.world.remove(e) }
+    let _ = g.world.remove(t.roads[r].carrier)
+    let path = t.roads[r].path.clone()
+    for c in path[1..path.len() - 1] { t.cells[c.1 * t.wide + c.0] = .Nothing }
+    let (a, b) = t.roads[r].ends
+    if t.roads[r].holds is .Some(p) { t.flags[if t.roads[r].at * 2.0 < path.len().to_f64() { a } else { b }].waiting.push(p) }
+    t.roads[r].holds = .None
+    for f in [a, b] { t.flags[f].roads = without(t.flags[f].roads, r) }
+}
+
+/// The cell, if a road can start or end there.
+fn Town.path_ends(t: Town, g: engine.Game, c: (u64, u64)) -> Option<(u64, u64)> { if t.at(c.0, c.1) is .Flag(_) || t.at(c.0, c.1) is .Road(_) || t.open(g, c.0, c.1) { .Some(c) } else { .None } }
+
+/// Where a road from one cell to another would go, both ends included. Empty if there is no way. It crosses roads that are there, or goes along
+/// them for a bit, where that is much shorter.
+pub fn Town.path(t: Town, g: engine.Game, from: (u64, u64), to: (u64, u64)) -> Vec<(u64, u64)> {
+    if from == to || t.path_ends(g, from).is_none() || t.path_ends(g, to).is_none() { return [] }
+    // From the end back to the start, so that following it gives the way in order.
+    let n = t.cells.len()
+    let next: Vec<u64> = Vec.filled(n, n)
+    let far: Vec<u64> = Vec.filled(n, FAR)
+    far[to.1 * t.wide + to.0] = 0
+    next[to.1 * t.wide + to.0] = to.1 * t.wide + to.0
+    // The cells that are so far.
+    let rings: Vec<Vec<(u64, u64)>> = [[to]]
+    let i: u64 = 0
+    while i < rings.len() {
+        for at in rings[i].clone() {
+            let k = at.1 * t.wide + at.0
+            if far[k] != i { continue }
+            for c in t.near(at.0, at.1) {
+                if t.path_ends(g, c).is_none() { continue }
+                let d = i + if t.at(c.0, c.1) is .Nothing { 1 } else { 2 }
+                let to_it = c.1 * t.wide + c.0
+                if d >= far[to_it] { continue }
+                far[to_it] = d
+                next[to_it] = k
+                while rings.len() <= d { rings.push([]) }
+                rings[d].push(c)
+            }
+        }
+        i += 1
+    }
+    if next[from.1 * t.wide + from.0] == n { return [] }
+    let out: Vec<(u64, u64)> = [from]
+    let k = from.1 * t.wide + from.0
+    while next[k] != k {
+        k = next[k]
+        out.push((k % t.wide, k / t.wide))
+    }
+    out
+}
+
+/// The cells beside, above and below.
+fn Town.near(t: Town, x: u64, y: u64) -> Vec<(u64, u64)> {
+    let out: Vec<(u64, u64)> = []
+    if x + 1 < t.wide { out.push((x + 1, y)) }
+    if x > 0 { out.push((x - 1, y)) }
+    if y + 1 < t.high { out.push((x, y + 1)) }
+    if y > 0 { out.push((x, y - 1)) }
+    out
+}
+
+/// A road from one cell to another, with flags on the way.
+pub fn Town.lay(mut t: Town, mut g: engine.Game, from: (u64, u64), to: (u64, u64)) needs { rt.Code } fails { No } {
+    let path = t.path(g, from, to)
+    if path.is_empty() { fail No { why: "There's no way for a road." } }
+    let n = path.len() - 1
+    let i: u64 = 0
+    while i < n {
+        if t.joined(path[i], path[i + 1]) {
+            i += 1
+            continue
+        }
+        let j = i + 1
+        while j < n && t.at(path[j].0, path[j].1) is .Nothing { j += 1 }
+        t.lay_new(mut g, [c for c in path[i..j + 1]])?
+        i = j
+    }
+    // The ends are for something, also where the road was there already.
+    let _ = t.flag(mut g, from.0, from.1)?
+    let _ = t.flag(mut g, to.0, to.1)?
+    t.find_ways()
+}
+
+/// A carrier walks between these two cells already.
+fn Town.joined(t: Town, a: (u64, u64), b: (u64, u64)) -> bool { match (t.at(a.0, a.1), t.at(b.0, b.1)) {
+    (.Road(r), .Road(s)) => r == s
+    (.Flag(f), .Road(r)) => t.flags[f].roads.contains(r)
+    (.Road(r), .Flag(f)) => t.flags[f].roads.contains(r)
+    (.Flag(f), .Flag(o)) => t.flags[f].roads.any({ r => t.other_end(r, f) == o && t.roads[r].path.len() == 2 })
+    _ => false
+} }
+
+/// Over cells that are free, but for the ends.
+fn Town.lay_new(mut t: Town, mut g: engine.Game, path: Vec<(u64, u64)>) needs { rt.Code } fails { No } {
+    let n = path.len() - 1
+    let a = t.flag(mut g, path[0].0, path[0].1)?
+    let b = t.flag(mut g, path[n].0, path[n].1)?
+    let pieces = std.num.max((n + STRETCH / 2) / STRETCH, 1)
+    let (last, last_at) = (a, 0u64)
+    for i in 1..pieces + 1 {
+        let k = n * i / pieces
+        let f = if i == pieces { b } else { t.flag(mut g, path[k].0, path[k].1)? }
+        t.open_road(mut g, [c for c in path[last_at..k + 1]], last, f)?
+        last = f
+        last_at = k
+    }
+}
+
+/// Clear a cell: a building, a road, or a flag with all of its roads and its building.
+pub fn Town.clear(mut t: Town, mut g: engine.Game, x: u64, y: u64) {
+    match t.at(x, y) {
+        .Nothing => {}
+        .Road(r) => t.close(mut g, r)
+        .Building(e) => t.take_down(mut g, e, x, y)
+        .Flag(f) => {
+            for r in t.flags[f].roads.clone() { t.close(mut g, r) }
+            if t.flags[f].building is .Some(e) { t.take_down(mut g, e, x, y - 1) }
+            for p in t.flags[f].waiting.clone() { t.lose(mut g, p) }
+            t.flags[f].waiting.clear()
+            t.flags[f].gone = true
+            let _ = g.world.remove(t.flags[f].entity)
+            t.cells[y * t.wide + x] = .Nothing
+        }
+    }
+    t.find_ways()
+}
+
+fn Town.take_down(mut t: Town, mut g: engine.Game, e: engine.Entity, x: u64, y: u64) {
+    let _ = g.world.remove(e)
+    t.cells[y * t.wide + x] = .Nothing
+    for f in mut t.flags { if f.building is .Some(b) && b == e { f.building = .None } }
+    for p in 0..t.parcels.len() { if !t.parcels[p].gone && t.parcels[p].to == e { t.lose(mut g, p) } }
+    for f in 0..t.flags.len() { t.flags[f].waiting = [p for p in t.flags[f].waiting if !t.parcels[p].gone] }
+    for r in mut t.roads { if r.holds is .Some(p) && t.parcels[p].gone { r.holds = .None } }
+}
+
+fn without(all: Vec<u64>, one: u64) -> Vec<u64> { [x for x in all if x != one] }
+
+fn Town.lose(mut t: Town, mut g: engine.Game, p: u64) {
+    if t.parcels[p].gone { return }
+    t.parcels[p].gone = true
+    let _ = g.world.remove(t.parcels[p].entity)
+}
+
+/// The flag of a building.
+fn Town.flag_of(t: Town, e: engine.Entity) -> Option<u64> { t.flags.find_index({ f => !f.gone && f.building is .Some(b) && b == e }) }
+
+const FAR: u64 = 1_000_000_000
+
+/// How far it is from each flag to this one. A stretch where many wait counts as longer, so a second road is used, too.
+fn Town.distances(t: Town, to: u64) -> Vec<u64> {
+    let far: Vec<u64> = Vec.filled(t.flags.len(), FAR)
+    let done: Vec<bool> = Vec.filled(t.flags.len(), false)
+    far[to] = 0
+    loop {
+        let best = t.flags.len()
+        for i in 0..far.len() { if !done[i] && far[i] < FAR && (best == t.flags.len() || far[i] < far[best]) { best = i } }
+        if best == t.flags.len() { return far }
+        done[best] = true
+        for r in t.flags[best].roads {
+            let from = t.other_end(r, best)
+            far[from] = std.num.min(far[from], far[best] + t.cost(r, from))
+        }
+    }
+}
+
+fn Town.other_end(t: Town, r: u64, f: u64) -> u64 { if t.roads[r].ends.0 == f { t.roads[r].ends.1 } else { t.roads[r].ends.0 } }
+
+fn Town.cost(t: Town, r: u64, from: u64) -> u64 {
+    let n: u64 = 0
+    for p in t.flags[from].waiting { if t.parcels[p].next is .Some(x) && x == r { n += 1 } }
+    t.roads[r].path.len() + n * 3
+}
+
+/// Which road a parcel at flag `f` takes.
+fn Town.way(t: Town, f: u64, to: engine.Entity) -> Option<u64> {
+    let .Some(there) = t.flag_of(to) else { return .None }
+    let far = t.distances(there)
+    let best: Option<(u64, u64)> = .None
+    for r in t.flags[f].roads {
+        let d = far[t.other_end(r, f)]
+        if d == FAR { continue }
+        let all = d + t.cost(r, f)
+        if best is .None || best is .Some(b) && all < b.0 { best = .Some((all, r)) }
+    }
+    if best is .Some(b) { .Some(b.1) } else { .None }
+}
+
+/// The roads have changed: everyone who waits looks again.
+fn Town.find_ways(mut t: Town) { for f in 0..t.flags.len() { for p in t.flags[f].waiting.clone() { t.parcels[p].next = t.way(f, t.parcels[p].to) } } }
+
+/// Everything that happens between two ticks of the rules: carriers walk, and goods set off.
+pub fn Town.tick(mut t: Town, mut g: engine.Game) needs { rt.Code } {
+    if t.version != g.version || t.goods.is_empty() {
+        t.version = g.version
+        t.goods = g.fields_of("Out")
+    }
+    for r in 0..t.roads.len() { if !t.roads[r].gone { t.walk(mut g, r) } }
+    if t.ticks % 15 == 0 { for good in t.goods.clone() { t.send(mut g, good) } }
+    t.ticks += 1
+    t.show(mut g)
+}
+
+fn Town.walk(mut t: Town, mut g: engine.Game, r: u64) {
+    let length = (t.roads[r].path.len() - 1).to_f64()
+    let pace = if g.world.get(t.roads[r].carrier, "Carrier", "pace") is .Some(.Float(x)) { x } else { 1.0 }
+    let step = pace / 60.0
+    let (a, b) = t.roads[r].ends
+    if t.roads[r].holds.is_none() {
+        // To where someone waits, and otherwise to the middle.
+        let here = t.roads[r].at
+        let (at_a, at_b) = (t.first_for(a, r).is_some(), t.first_for(b, r).is_some())
+        let goal = if at_a && at_b { if here * 2.0 < length { 0.0 } else { length } } else if at_a { 0.0 } else if at_b { length } else { length / 2.0 }
+        t.roads[r].at = if here < goal { std.f64.min(here + step, goal) } else { std.f64.max(here - step, goal) }
+    } else { t.roads[r].at = if t.roads[r].onward { std.f64.min(t.roads[r].at + step, length) } else { std.f64.max(t.roads[r].at - step, 0.0) } }
+    let at = t.roads[r].at
+    if at > 0.0 && at < length { return }
+    let f = if at <= 0.0 { a } else { b }
+    // Only at the end that it was carried to.
+    if t.roads[r].holds is .Some(p) && t.roads[r].onward == (at > 0.0) { if !t.hand_over(mut g, r, f, p) { return } }
+    if t.roads[r].holds.is_none() && t.first_for(f, r) is .Some(p) {
+        t.flags[f].waiting = without(t.flags[f].waiting, p)
+        t.roads[r].holds = .Some(p)
+        t.roads[r].onward = at <= 0.0
+    }
+}
+
+/// The first parcel at a flag that takes this road.
+fn Town.first_for(t: Town, f: u64, r: u64) -> Option<u64> {
+    for p in t.flags[f].waiting { if t.parcels[p].next is .Some(x) && x == r { return .Some(p) } }
+    .None
+}
+
+/// Bring a parcel to the building at this flag, or leave it for the next carrier. False if there's no room for it.
+fn Town.hand_over(mut t: Town, mut g: engine.Game, r: u64, f: u64, p: u64) -> bool {
+    if t.flags[f].building is .Some(e) && t.parcels[p].to == e {
+        add(mut g, e, "In", t.parcels[p].good, 1)
+        t.lose(mut g, p)
+        t.roads[r].holds = .None
+        return true
+    }
+    // It can also be swapped for one that waits for this carrier.
+    if t.flags[f].waiting.len() >= ROOM && t.first_for(f, r).is_none() { return false }
+    t.roads[r].holds = .None
+    let next = t.way(f, t.parcels[p].to)
+    let back = t.first_for(f, r)
+    t.parcels[p].next = next
+    t.flags[f].waiting.push(p)
+    if t.flags[f].waiting.len() > ROOM && back is .Some(q) {
+        t.flags[f].waiting = without(t.flags[f].waiting, q)
+        t.roads[r].holds = .Some(q)
+        t.roads[r].onward = !t.roads[r].onward
+    }
+    true
+}
+
+/// Send one piece of a good from everyone who has some to give to who needs it the most.
+fn Town.send(mut t: Town, mut g: engine.Game, good: str) needs { rt.Code } {
+    // Who wants some: the flag, how much, and how much is there or on its way. What is being built comes before everything else.
+    let wanted: Vec<(u64, i64, i64, bool)> = []
+    for f in 0..t.flags.len() { if !t.flags[f].gone && t.flags[f].building is .Some(e) {
+        let want = number(g, e, "Want", good)
+        if want <= 0 { continue }
+        let there = number(g, e, "In", good)
+        for p in t.parcels { if !p.gone && p.to == e && p.good == good { there += 1 } }
+        if there < want { wanted.push((f, want, there, number(g, e, "Site", "left") > 0)) }
+    } }
+    if wanted.is_empty() { return }
+    for f in 0..t.flags.len() {
+        let .Some(e) = t.flags[f].building else { continue }
+        if t.flags[f].gone || number(g, e, "Out", good) <= 0 || t.flags[f].waiting.len() >= ROOM { continue }
+        let far = t.distances(f)
+        let best: Option<u64> = .None
+        for i in 0..wanted.len() {
+            let w = wanted[i]
+            if w.2 >= w.1 || w.0 == f || far[w.0] == FAR { continue }
+            if best is .Some(b) {
+                let x = wanted[b]
+                let (one, other) = (w.2 * x.1, x.2 * w.1)
+                if x.3 != w.3 { if x.3 { continue } } else if one > other || one == other && far[w.0] >= far[x.0] { continue }
+            }
+            best = .Some(i)
+        }
+        let .Some(i) = best else { continue }
+        let .Some(to) = t.flags[wanted[i].0].building else { continue }
+        let made = try t.make(mut g, good, t.flags[f].x, t.flags[f].y)
+        if made is .Ok(entity) {
+            add(mut g, e, "Out", good, -1)
+            wanted[i].2 += 1
+            t.parcels.push(Parcel { good: good.clone(), entity, to, next: t.way(f, to) })
+            t.flags[f].waiting.push(t.parcels.len() - 1)
+        }
+    }
+    t.tidy()
+}
+
+/// Forget the parcels that are gone, once there are many.
+fn Town.tidy(mut t: Town) {
+    if t.parcels.len() < 2000 { return }
+    let new: Vec<u64> = []
+    let n: u64 = 0
+    for p in t.parcels {
+        new.push(n)
+        if !p.gone { n += 1 }
+    }
+    for f in mut t.flags { for p in mut f.waiting { p = new[p] } }
+    for r in mut t.roads { if r.holds is .Some(p) { r.holds = .Some(new[p]) } }
+    t.parcels.retain({ p => !p.gone })
+}
+
+/// Put the carriers and the goods where they are.
+fn Town.show(t: Town, mut g: engine.Game) {
+    for r in t.roads {
+        if r.gone { continue }
+        let k = std.num.min(r.at.to_u64(), r.path.len() - 2)
+        let part = r.at - k.to_f64()
+        let (ax, ay) = t.middle_of(r.path[k].0, r.path[k].1)
+        let (bx, by) = t.middle_of(r.path[k + 1].0, r.path[k + 1].1)
+        let (x, y) = (ax + (bx - ax) * part, ay + (by - ay) * part)
+        move_to(mut g, r.carrier, x, y)
+        if r.holds is .Some(p) { move_to(mut g, t.parcels[p].entity, x, y - t.cell * 0.4) }
+    }
+    for f in t.flags {
+        let (x, y) = t.middle_of(f.x, f.y)
+        for i in 0..f.waiting.len() {
+            // Two rows of four.
+            let (dx, dy) = ((i % 4).to_f64() * 0.25 - 0.375, (i / 4).to_f64() * 0.25 + 0.1)
+            move_to(mut g, t.parcels[f.waiting[i]].entity, x + dx * t.cell, y + dy * t.cell)
+        }
+    }
+}
+
+fn move_to(mut g: engine.Game, e: engine.Entity, x: f64, y: f64) {
+    let _ = g.world.set(e, "Position", "x", .Float(x))
+    let _ = g.world.set(e, "Position", "y", .Float(y))
+}
+
+/// How many goods wait at flags, and at how many flags there's no room for more.
+pub fn Town.jams(t: Town) -> (u64, u64) {
+    let (n, full) = (0u64, 0u64)
+    for f in t.flags { if !f.gone {
+        n += f.waiting.len()
+        if f.waiting.len() >= ROOM { full += 1 }
+    } }
+    (n, full)
+}

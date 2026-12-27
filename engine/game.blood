@@ -55,6 +55,8 @@ pub struct Game {
     /// By the operations of the script.
     wishes: Vec<Wish>
     inputs: Vec<(str, columns.Value)>
+    /// What some of them are again after the next tick.
+    after: Vec<(str, columns.Value)> = []
     /// The things that can touch, until something moves.
     circles: Option<Circles> = .None
     /// The systems whose author knows that it's too crowded for them.
@@ -79,7 +81,7 @@ pub struct NotMade { pub why: str }
 /// A game with an empty world. `inputs` are the values that a system can take beside its components, by name, such as `dt`.
 pub fn Game.new(move rules: Rules, move inputs: Vec<(str, columns.Value)>) -> Game fails { Refused } {
     let Rules { script, words } = move rules
-    words.fit(inputs)?
+    words.fit(script, inputs)?
     let systems = systems_of(script, words, inputs)?
     let wishes = wishes_of(script)?
     let g = Game { world: World {}, systems: move systems, ticks: 0, notes: [], script: move script, words: move words, wishes: move wishes, inputs: move inputs }
@@ -204,12 +206,37 @@ pub fn Game.trouble(g: Game) -> Vec<str> {
 /// Change an input. One that the game doesn't have, or a value of another kind, changes nothing.
 pub fn Game.set(mut g: Game, name: str, v: columns.Value) { for x in mut g.inputs { if x.0 == name && x.1.kind() == v.kind() { x.1 = v } } }
 
+/// Change an input for the next tick only, such as a click.
+pub fn Game.set_once(mut g: Game, name: str, v: columns.Value) {
+    if g.after.any({ x => x.0 == name }) { return }
+    for x in mut g.inputs { if x.0 == name && x.1.kind() == v.kind() {
+        g.after.push((name.clone(), x.1))
+        x.1 = v
+    } }
+}
+
 /// Make what the script's function `name` gives.
 pub fn Game.spawn(mut g: Game, name: str, arguments: [columns.Value]) -> Entity needs { rt.Code } fails { NotMade } {
     let .Some(f) = g.script.function(name) else { fail NotMade { why: "the script has no $name that gives components" } }
     let one = g.script.make(f, arguments) catch { e => fail NotMade { why: e.message() } }
     g.circles = .None
     g.world.add(one, g.script.functions[f].gives) ?? { fail NotMade { why: "$name gives nothing" } }
+}
+
+/// The fields of a component, in the order of the script. Empty if there's no such type.
+pub fn Game.fields_of(g: Game, component: str) -> Vec<str> { if g.script.shape(component) is .Some(i) { [f.name.clone() for f in g.script.shapes[i].fields] } else { [] } }
+
+/// The functions that make something with this component at a place, `fn mine(x: Float, y: Float)`, in the order of the script.
+pub fn Game.makers(g: Game, component: str) -> Vec<str> {
+    let two: Vec<columns.Kind> = [.Float, .Float]
+    [f.name.clone() for f in g.script.functions if f.takes().is_empty() && f.asks.is_empty() && f.gives.contains(component) && f.arguments() == two]
+}
+
+/// Start again with nobody there.
+pub fn Game.clear(mut g: Game) {
+    g.world = World {}
+    g.circles = .None
+    g.ticks = 0
 }
 
 /// Run every system once. The input `tick`, if the game has it, says which time this is, from 0.
@@ -223,6 +250,7 @@ pub fn Game.tick(mut g: Game) needs { rt.Code, std.tasks.Tasks } {
         if g.systems[i].paused == "" { g.run(i) }
         g.systems[i].took_ns = std.perf.now_ns() - start
     }
+    for x in std.mem.take(mut g.after) { g.set(x.0, x.1) }
     g.ticks += 1
     g.took_ns = std.perf.now_ns() - before
 }

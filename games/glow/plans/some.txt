@@ -1,0 +1,24 @@
+# The mines kindled and no farms at all, each mine with a washhouse on a road of its own. They're put out while jars pile up.
+0 build woodcutter 4 2
+0 build woodcutter 3 4
+0 build sawmill 8 6
+0 build mine 26 5
+0 road 6 8 8 7
+0 road 8 7 4 3
+0 road 4 3 3 5
+0 road 8 7 14 9
+0 road 14 9 26 6
+0 road 26 6 26 16
+10 build washhouse 28 8
+10 road 28 9 27 6
+10 road 27 6 26 6
+20 tend 26 5
+40 build sawmill 6 10
+40 road 6 11 6 8
+50 build mine 24 4
+50 road 24 5 24 6
+70 build washhouse 23 8
+70 road 23 9 24 6
+70 road 23 9 25 17
+70 road 25 17 26 16
+80 tend 24 4

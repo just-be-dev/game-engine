@@ -1,0 +1,60 @@
+/// A game that a program plays, from a text with a line for each step: the second it's done in, what to do, and where.
+///
+///     0 build mine 25 3
+///     10 road 25 4 9 6
+///     60 kindle 25 3
+///     90 clear 9 6
+///
+/// `tend` is a player who looks after a building: it's kindled as long as its jars are fetched, and put out when some pile up.
+namespace town
+
+pub struct Plan { steps: Vec<Step>, done: u64 = 0, tended: Vec<engine.Entity> = [] }
+
+struct Step { second: u64, what: str, name: str, places: Vec<u64> }
+
+pub fn Plan.of(text: str) -> Plan fails { No } {
+    let steps: Vec<Step> = []
+    for line in std.text.split(text, "\n") {
+        let words = [w.clone() for w in std.text.split(line, " ") if w != ""]
+        if words.is_empty() || words[0].starts_with("#") { continue }
+        if words.len() < 4 { fail No { why: "this step isn't clear: $line" } }
+        let s = Step { second: std.num.parse_u64(words[0]) ?? { fail No { why: "a step starts with a second: $line" } }, what: words[1].clone(), name: "", places: [] }
+        for w in words[2..] {
+            let n: Option<u64> = try std.num.parse_u64(w)
+            if n is .Some(x) { s.places.push(x) } else { s.name = w.clone() }
+        }
+        if s.places.len() != (if s.what == "road" { 4 } else { 2 }) { fail No { why: "this step isn't clear: $line" } }
+        steps.push(move s)
+    }
+    Plan { steps: move steps }
+}
+
+/// Do what is due.
+pub fn Plan.step(mut p: Plan, mut t: Town, mut g: engine.Game) needs { rt.Code } {
+    while p.done < p.steps.len() && p.steps[p.done].second * 60 <= t.ticks {
+        let s = p.steps[p.done]
+        p.done += 1
+        let (x, y) = (s.places[0], s.places[1])
+        let ran = try { match s.what {
+            "build" => { let _ = t.build(mut g, s.name, x, y)? }
+            "road" => t.lay(mut g, (x, y), (s.places[2], s.places[3]))?
+            "clear" => t.clear(mut g, x, y)
+            "kindle" => if t.building(x, y) is .Some(e) { kindle(mut g, e, number(g, e, "Kindle", "on") == 0) }
+            "tend" => if t.building(x, y) is .Some(e) { p.tended.push(e) }
+            other => fail No { why: "nobody knows how to $other" }
+        } }
+        if ran is .Err(No { why }) { g.note("${s.second} s: ${s.what} ${s.name} at $x, $y: $why") }
+    }
+    if t.ticks % 30 == 0 { for e in p.tended {
+        let jars = number(g, e, "Out", "jar")
+        if jars >= 2 { kindle(mut g, e, false) } else if jars == 0 && number(g, e, "Site", "left") == 0 { kindle(mut g, e, true) }
+    } }
+}
+
+fn kindle(mut g: engine.Game, e: engine.Entity, on: bool) { let _ = g.world.set(e, "Kindle", "on", .Bool(on)) }
+
+/// From the first step, for a new game.
+pub fn Plan.start_again(mut p: Plan) {
+    p.done = 0
+    p.tended.clear()
+}

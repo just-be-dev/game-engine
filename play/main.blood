@@ -21,7 +21,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Cloc
             return 1
         } }
         let told: u64 = 0
-        window.play(mut g, path, move files, window.Look { title: std.path.file_name(w.folder) ?? w.folder, world: WORLD, picture: w.picture.clone(), numbers: w.numbers }) { mut g, now => {
+        window.play(mut g, path, move files, window.Look { title: std.path.file_name(w.folder) ?? w.folder, world: WORLD, picture: w.picture.clone(), numbers: w.numbers }) { mut g, mut now => {
             let (x, y) = now.keys.steer()
             steer(mut g, x, y, now.keys.go())
             for n in g.take_notes() { std.sys.Stdio.eprintln("${g.ticks / 60} s: $n") }

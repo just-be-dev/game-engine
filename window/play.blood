@@ -19,7 +19,21 @@ pub struct Numbers {
 }
 
 /// What the game gets to know before each tick.
-pub struct Now { pub keys: Keys = Keys {}, pub numbers: Numbers = Numbers {} }
+///
+/// What it puts in `marks`, `buttons` and `hint` is drawn on top of the game, until it puts something else there.
+pub struct Now {
+    pub keys: Keys = Keys {}
+    pub mouse: Mouse = Mouse {}
+    pub numbers: Numbers = Numbers {}
+    pub marks: Vec<Mark> = []
+    pub buttons: Vec<Button> = []
+    /// Lines beside the mouse.
+    pub hint: Vec<str> = []
+    /// Nothing ticks while this is true.
+    pub paused: bool = false
+    /// How many ticks there are for each one that is due.
+    pub speed: u64 = 1
+}
 
 /// The second that is under way.
 struct Count { since: u64, last: u64, second: u64 = 0, longest: (u64, u64, u64, u64), rules: Vec<u64> = [] }
@@ -57,6 +71,8 @@ pub struct Look {
     pub picture: str = ""
     /// Show how fast it goes.
     pub numbers: bool = false
+    /// Components, from the ones at the bottom to the ones on top. Without it, what was there first is below.
+    pub order: Vec<str> = []
 }
 
 /// Why there is no window.
@@ -142,7 +158,7 @@ fn Shelf.play(mut s: Shelf, mut g: engine.Game) needs { sdl.Host } {
 /// Play in a window until it's closed, or `turn` gives false. `turn` is called before the ticks of a frame.
 ///
 /// The script is watched as in `engine.play`: what is saved is in the next frame.
-pub fn play(mut g: engine.Game, path: str, move files: watch.Files, look: Look, turn: |mut engine.Game, Now| -> bool) needs { std.sys.Fs, std.sys.Clock, std.tasks.Tasks, rt.Code, sdl.Host } fails { NoWindow } {
+pub fn play(mut g: engine.Game, path: str, move files: watch.Files, look: Look, turn: |mut engine.Game, mut Now| -> bool) needs { std.sys.Fs, std.sys.Clock, std.tasks.Tasks, rt.Code, sdl.Host } fails { NoWindow } {
     let _ = open((std.f32.max(look.world.0 * 2.0, 320.0), std.f32.max(look.world.1 * 2.0, 240.0)), look.title, true)?
     let shelf = Shelf { folder: std.path.parent(path) ?? ".", letters: sdl.Host.letters() }
     let now = Now {}
@@ -159,7 +175,7 @@ pub fn play(mut g: engine.Game, path: str, move files: watch.Files, look: Look, 
         loop {
             let before = std.perf.now_ns()
             shelf.look(mut g)
-            frame.paint(mut g, now.numbers, look, shelf)
+            frame.paint(mut g, now, look, shelf)
             let drawing = std.perf.now_ns() - before
             // This waits for the screen, unless the window can't be seen.
             let _ = frame.show(false)
@@ -170,11 +186,13 @@ pub fn play(mut g: engine.Game, path: str, move files: watch.Files, look: Look, 
                 sdl.Host.wait(steps.wait())
                 ticks = steps.due(std.perf.now_ns())
             }
-            if !now.keys.look() || !turn(mut g, now) { break }
+            now.mouse.look(look.world)
+            if !now.keys.look() || !turn(mut g, mut now) { break }
             now.keys.settle()
+            now.mouse.settle()
             g.take(saves)
             ticking = 0
-            for _ in 0..worth(ticks, g.took_ns) {
+            for _ in 0..if now.paused { 0 } else { worth(ticks * now.speed, g.took_ns) } {
                 g.tick()
                 ticking += g.took_ns
             }
@@ -185,7 +203,7 @@ pub fn play(mut g: engine.Game, path: str, move files: watch.Files, look: Look, 
     }
     engine.Saves.release(move saves)
     if look.picture != "" {
-        frame.paint(mut g, now.numbers, look, shelf)
+        frame.paint(mut g, now, look, shelf)
         let _ = frame.show(true) && provide { std.mem.Arena } { sdl.Host.save(c_text(look.picture)) }
     }
     sdl.Host.close()
@@ -200,7 +218,7 @@ pub fn time_drawing(mut g: engine.Game, world: (f32, f32)) -> Option<u64> needs 
     let took: Vec<u64> = []
     for _ in 0..101 {
         let before = std.perf.now_ns()
-        frame.paint(mut g, Numbers {}, look, shelf)
+        frame.paint(mut g, Now {}, look, shelf)
         let _ = frame.show(true)
         took.push(std.perf.now_ns() - before)
     }
@@ -213,27 +231,32 @@ const PLAIN: Color = Color { red: 200, green: 200, blue: 210 }
 const WRONG: Color = Color { red: 255, green: 140, blue: 130 }
 
 /// Put the game as it is now in the frame.
-fn Frame.paint(mut f: Frame, mut g: engine.Game, n: Numbers, look: Look, s: Shelf) needs { sdl.Host } {
+fn Frame.paint(mut f: Frame, mut g: engine.Game, now: Now, look: Look, s: Shelf) needs { sdl.Host } {
     f.spots.clear()
     f.runs.clear()
     let (width, height, density) = room()
     let at = fit(look.world, (width, height))
     f.box(at.left, at.top, look.world.0 * at.scale, look.world.1 * at.scale, GROUND)
-    f.things(g.world, s.art, at)
+    f.things(g.world, s.art, at, look.order)
+    for m in now.marks { f.box(at.left + (m.x - m.wide / 2.0) * at.scale, at.top + (m.y - m.wide / 2.0) * at.scale, m.wide * at.scale, m.wide * at.scale, m.color) }
     // Letters are 8 pixels high, times a whole number to be sharp.
     let size: f32 = if density >= 2.0 { 12.0 } else { 8.0 }
     let y: f32 = 8.0
     for (name, text) in g.say() {
-        if name == "title" { f.middle(text, width, height, 32.0, s.letters) } else {
-            f.text(text, 16.0, y + 8.0, 16.0, PLAIN, s.letters)
-            y += 24.0
+        if name == "title" { f.middle(text, width, height, 32.0, s.letters) } else if name == "help" { f.help(text, width, height - if now.buttons.is_empty() { 0.0 } else { 56.0 }, s.letters) } else {
+            for line in std.text.split(text, "\n") { if line != "" {
+                f.clear_text(line, 16.0, y + 8.0, 16.0, PLAIN, s.letters)
+                y += 24.0
+            } }
         }
     }
     y += 8.0
-    if look.numbers { y = f.lines([told(g, n)], y, width, size, PLAIN, s.letters) }
+    if look.numbers { y = f.lines([told(g, now.numbers)], y, width, size, PLAIN, s.letters) }
     let wrong: Vec<str> = []
     for t in g.trouble() { for line in std.text.split(t.clone(), "\n") { wrong.push(line.clone()) } }
     let _ = f.lines(wrong, y, width, size, WRONG, s.letters)
+    f.buttons(now.buttons, s, width, height)
+    f.hint(now, width, height, s.letters)
 }
 
 /// Bring it to the window. With `finish`, or without a window, it's there to look at after this.

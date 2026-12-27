@@ -100,7 +100,7 @@ fn run(w: Wanted) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.ta
     }
     std.sys.Stdio.eprintln("Steer with the arrow keys, WASD or a gamepad.")
     let told: u64 = 0
-    window.play(mut g, w.path, move files, window.Look { title: "Walkers", world: WORLD, numbers: true, picture: w.picture.clone() }) { mut g, now => {
+    window.play(mut g, w.path, move files, window.Look { title: "Walkers", world: WORLD, numbers: true, picture: w.picture.clone() }) { mut g, mut now => {
         let (x, y) = now.keys.steer()
         g.set("steer_x", .Float(x))
         g.set("steer_y", .Float(y))

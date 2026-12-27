@@ -8,6 +8,9 @@ pub const LEFT: u32 = sdl.KEY_LEFT
 pub const RIGHT: u32 = sdl.KEY_RIGHT
 pub const SPACE: u32 = sdl.KEY_SPACE
 pub const ENTER: u32 = sdl.KEY_ENTER
+/// By the USB standard, as all of them.
+const ONE: u32 = 30
+const ESCAPE: u32 = 41
 
 pub struct Keys {
     /// What went down since the last `settle`. It counts until then, so that a short press isn't lost between two ticks.
@@ -38,6 +41,18 @@ fn level(x: f64, y: f64) -> (f64, f64) {
 
 /// The space bar, Enter, or A on a gamepad, was pressed.
 pub fn Keys.go(k: Keys) -> bool { k.fresh.contains(SPACE) || k.fresh.contains(ENTER) || k.pad_fresh }
+
+/// The number key that was pressed, from 1 to 9.
+pub fn Keys.digit(k: Keys) -> Option<u64> {
+    for key in k.fresh { if key >= ONE && key < ONE + 9 { return .Some((key - ONE + 1).to_u64()) } }
+    .None
+}
+
+/// This key went down, by where it is on the keyboard.
+pub fn Keys.pressed(k: Keys, key: u32) -> bool { k.fresh.contains(key) }
+
+/// Escape was pressed.
+pub fn Keys.back(k: Keys) -> bool { k.fresh.contains(ESCAPE) }
 
 const WATCHED: [u32; 10] = [UP, DOWN, LEFT, RIGHT, SPACE, ENTER, sdl.KEY_W, sdl.KEY_A, sdl.KEY_S, sdl.KEY_D]
 

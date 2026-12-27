@@ -2,7 +2,7 @@ name: Checks
 on:
   pull_request:
   push:
-    branches: [main]
+    branches: [main, glow]
   workflow_dispatch:
 
 permissions:
@@ -58,9 +58,9 @@ jobs:
           key: sdl-${{ matrix.os }}-${{ hashFiles('sdl/build.sh', 'sdl/config/*', '.gitmodules') }}
       - run: sdl/build.sh
       - run: blood pkg fetch
-      - run: blood check engine sdl window demo play
-      - run: blood test engine window play
-      - run: mkdir -p out && blood build demo.main -o out/demo && blood build play.main -o out/play
+      - run: blood check engine sdl window demo play town
+      - run: blood test engine window play town
+      - run: mkdir -p out && blood build demo.main -o out/demo && blood build play.main -o out/play && blood build town.main -o out/town
       - run: out/demo --time demo/rules.telos
       - name: Play in a window for ten seconds, and change a rule
         run: |
@@ -77,9 +77,19 @@ jobs:
           grep -q 'new rules' out/log
           if grep -E "can't be|paused|slow" out/log; then exit 1; fi
           test -s out/swarm.png
+      - run: games/glow/plans/compare.sh
+      - name: Let the program play the settlement, and change a rule
+        run: |
+          cp -R games/glow out/glow
+          (sleep 4 && sed -i.bak 's/pace: 3.0 \* float/pace: 4.0 * float/' out/glow/rules.telos) &
+          out/town --speed 4 --numbers --plan games/glow/plans/some.txt --picture out/glow.png out/glow 60 2>&1 | tee out/log
+          grep -q 'new rules' out/log
+          if grep -E "can't be|paused|slow" out/log; then exit 1; fi
+          test -s out/glow.png
       - uses: actions/upload-artifact@v4
         with:
           name: window on ${{ matrix.os }}
           path: |
             out/window.png
             out/swarm.png
+            out/glow.png

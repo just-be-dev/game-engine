@@ -4,7 +4,7 @@ A game engine with a core in [Blood](https://github.com/anomalyco/blood) and gam
 
 ![A small blue ship in the middle of a dark field, with yellow and orange stars coming at it from all sides, and the time at the top left](images/swarm.png)
 
-It's early. There's enough for small 2D games: things that move and touch, pictures, sounds, words on the screen, the keyboard and gamepads. There are no levels, no camera and no music yet.
+It's early. There's enough for small 2D games: things that move and touch, pictures, sounds, words on the screen, the keyboard, the mouse and gamepads. There's no camera, no saving and no music yet.
 
 ## Try it
 
@@ -36,6 +36,23 @@ out/play games/swarm
 ```
 
 On Linux, it takes the development packages of X11 and ALSA to build, and Vulkan to run. The [checks](.github/workflows/checks.yml) have the list for Ubuntu.
+
+### A settlement
+
+`mise run glow` is a bigger game, and it's early. You light a lighthouse, which takes 30 boards and 120 ore, and everything gets there on roads. Each stretch between two flags has one carrier, so a busy road jams.
+
+![Roads with carriers between small buildings. Purple murk covers the land around two mines, and jars of it wait at the flags](images/glow.png)
+
+- Pick a building below or with the number keys, and put it down. Then click where its road goes.
+- A mine stands on the grey rock, and needs food. A woodcutter needs trees around.
+- Click a building to kindle it. It works three times as fast on the glow of the land, and a kindled mine needs no food. Click again to put it out.
+- Every third piece of kindled work leaves a jar of murk. It goes to a washhouse over the same roads. If five pile up, one bursts, and the land there turns purple.
+- You lose if the murk gets to your storehouse.
+- Space pauses, F is fast, and Esc or a right click empties your hand.
+
+Its rules are in `games/glow/rules.telos`, with every good, every building and what murk does. Change `glow` in the land, or what a farm gives, while your carriers walk.
+
+`mise run balance` lets a program play it in four ways. Magic in the right places takes 250 seconds, no magic 316, and magic everywhere loses after 115.
 
 ### 100,000 of them
 
@@ -127,6 +144,15 @@ pub fn seconds(the: { r: Round }) -> String {
 - `Sound` is an effect like `World`. `Sound.Start` plays `sounds/start.wav`. It can take a `volume` and a `pitch`.
 - A `pub` function that gives a `String` is a line on the screen. The one with the name `title` is large.
 
+## Settlements
+
+The `town` package adds ground, buildings, roads and carriers. A game for it also has a `map.txt`.
+
+- The number fields of `type In`, `Out` and `Want` are the goods. Carriers take them from one building's `Out` to another's `In`, as long as that has less than its `Want`. To add a good, add a field and a function that makes one.
+- A function `(x: Float, y: Float)` that gives a `Site` is a building, and gets a button.
+- `Ground` is a cell of the map. It can touch its neighbors and the buildings on it like anything else, so murk that spreads is three lines.
+- A `String` function that takes components, like `about(s: Site, i: In)`, is what you read about the thing under the mouse.
+
 ## What a change keeps
 
 | You change                      | What happens                                                                                                |
@@ -167,7 +193,7 @@ Functions that only compute are the fast ones. That includes `std/float`, so a s
 
 - `engine/` is the engine. The `_tests.blood` files in there are the best description of what it does.
 - `window/` is the window, the drawing and the keys.
-- `play/` plays a game from its folder, and `games/` has the games. It's one so far.
+- `play/` plays a game from its folder, `town/` one with roads and buildings, and `games/` has the games.
 - `demo/` is the 100,000 walkers.
 - `sdl/` is the small layer on top of [SDL 3](https://www.libsdl.org), which does the window, the graphics card, sound and gamepads. SDL is in there as a submodule, under the zlib license.
 - `telos/` is Telos, as a submodule. The part that runs functions over arrays is in there (`telos/blood/columns`), not here.

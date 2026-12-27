@@ -12,14 +12,25 @@ linux-arm64 = { url = "https://github.com/anomalyco/blood/releases/download/v{{v
 macos-arm64 = { url = "https://github.com/anomalyco/blood/releases/download/v{{version}}/blood-{{version}}-macos-arm64.tar.gz", checksum = "sha256:37dc883a2d77a5331526331da3afc10ed796ebaae739c5d676e05614f3cd4d92" }
 
 [tasks.build]
-description = "Build out/play and out/demo. The first time compiles SDL, too"
-run = ["git submodule update --init", "sdl/build.sh", "blood pkg fetch", "mkdir -p out", "blood build play.main -o out/play", "blood build demo.main -o out/demo"]
+description = "Build out/play, out/town and out/demo. The first time compiles SDL, too"
+run = ["git submodule update --init", "sdl/build.sh", "blood pkg fetch", "mkdir -p out", "blood build play.main -o out/play", "blood build town.main -o out/town", "blood build demo.main -o out/demo"]
 
 [tasks.play]
 description = "Play games/swarm. Edit its rules.telos while you do"
 depends = ["build"]
 raw = true
 run = "out/play games/swarm"
+
+[tasks.glow]
+description = "Play games/glow, the settlement. Edit its rules.telos while you do"
+depends = ["build"]
+raw = true
+run = "out/town games/glow"
+
+[tasks.balance]
+description = "Let the program play games/glow in four ways, and compare them"
+depends = ["build"]
+run = "games/glow/plans/compare.sh"
 
 [tasks.demo]
 description = "Run 100,000 walkers on demo/rules.telos. Edit that file while it runs"
@@ -29,4 +40,4 @@ run = "out/demo demo/rules.telos"
 
 [tasks.test]
 description = "Check everything and run the tests"
-run = ["git submodule update --init", "sdl/build.sh", "blood pkg fetch", "blood check engine sdl window demo play", "blood test engine window play"]
+run = ["git submodule update --init", "sdl/build.sh", "blood pkg fetch", "blood check engine sdl window demo play town", "blood test engine window play town"]

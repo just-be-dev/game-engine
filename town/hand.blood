@@ -1,0 +1,165 @@
+/// What the player does with the mouse: roads, buildings, and a click on what is there.
+namespace town
+
+pub struct Hand {
+    tools: Vec<Tool> = []
+    /// The rules that these tools are of.
+    version: u64 = 0
+    tool: Option<u64> = .None
+    /// Where the road starts that is being laid.
+    from: Option<(u64, u64)> = .None
+    /// This road is for a building that was just put up. After it there's nothing in the hand.
+    first: bool = false
+    /// Why the last click did nothing, until this tick.
+    said: str = ""
+    until: u64 = 0
+}
+
+struct Tool { name: str, what: What, boards: i64 = 0, picture: str = "" }
+
+/// A building stands on this kind of ground.
+@derive(Copy)
+enum What { Road, Build(i64), Clear }
+
+const GOOD: window.Color = window.Color { red: 130, green: 255, blue: 170, alpha: 110 }
+const BAD: window.Color = window.Color { red: 255, green: 90, blue: 90, alpha: 120 }
+const HERE: window.Color = window.Color { red: 255, green: 255, blue: 255, alpha: 60 }
+
+/// By where it is on the keyboard.
+const F: u32 = 9
+
+/// A road, everything that the script can build and the map doesn't have, and taking away.
+fn Hand.look(mut h: Hand, t: Town, mut g: engine.Game) needs { rt.Code } {
+    h.version = g.version
+    h.tools = [Tool { name: "road", what: .Road, picture: "Road" }]
+    let there = [t.kind_of(g, e) for e in t.fixed]
+    for name in g.makers("Site") {
+        if there.contains(name) { continue }
+        let made = try g.spawn(name, [.Float(0.0), .Float(0.0)])
+        if made is .Ok(e) {
+            let picture = ""
+            if g.world.find(e) is .Some(at) { for c in g.world.groups[at.0].components { if engine.small_name(c) == name { picture = c.clone() } } }
+            h.tools.push(Tool { name: name.clone(), what: .Build(number(g, e, "Site", "on")), boards: number(g, e, "Site", "left"), picture })
+            let _ = g.world.remove(e)
+        }
+    }
+    h.tools.push(Tool { name: "take away", what: .Clear })
+}
+
+fn Hand.say(mut h: Hand, g: engine.Game, what: str) {
+    h.said = what.clone()
+    h.until = g.ticks + 150
+}
+
+fn Hand.choose(mut h: Hand, i: u64) {
+    h.from = .None
+    h.first = false
+    h.tool = if h.tool is .Some(x) && x == i { .None } else { .Some(i) }
+}
+
+/// Do what the player wants in this frame, and say what there is to see for it.
+pub fn Hand.turn(mut h: Hand, mut t: Town, mut g: engine.Game, mut now: window.Now) needs { rt.Code } {
+    if h.tools.is_empty() || h.version != g.version { h.look(t, mut g) }
+    if now.keys.pressed(window.SPACE) { now.paused = !now.paused }
+    if now.keys.pressed(F) { now.speed = if now.speed == 1 { 4 } else { 1 } }
+    if now.keys.back() || now.mouse.clicked_right() { if h.from.is_some() { h.from = .None } else { h.tool = .None } }
+    if now.keys.digit() is .Some(d) && d <= h.tools.len() { h.choose(d - 1) }
+    let clicks = now.mouse.clicked()
+    let button = now.pointed()
+    if button is .Some(i) && clicks { h.choose(i) }
+    now.marks.clear()
+    now.hint.clear()
+    g.set("mouse_x", .Float(now.mouse.x))
+    g.set("mouse_y", .Float(now.mouse.y))
+    if button.is_none() && t.cell_of(now.mouse.x, now.mouse.y) is .Some(c) { h.point(mut t, mut g, mut now, c, clicks) }
+    if h.said != "" && g.ticks < h.until { now.hint = [h.said.clone()] }
+    now.buttons.clear()
+    for i in 0..h.tools.len() {
+        let x = h.tools[i]
+        now.buttons.push(window.Button { name: x.name.clone(), more: if x.boards > 0 { "${i + 1}  ${x.boards} boards" } else { "${i + 1}" }, picture: x.picture.clone(), on: h.tool is .Some(k) && k == i })
+    }
+}
+
+fn Hand.point(mut h: Hand, mut t: Town, mut g: engine.Game, mut now: window.Now, c: (u64, u64), clicks: bool) needs { rt.Code } {
+    let chosen: Option<What> = if h.tool is .Some(i) { .Some(h.tools[i].what) } else { .None }
+    match chosen {
+        .None => {
+            if clicks { g.set_once("click", .Bool(true)) }
+            t.tell(mut g, mut now, c)
+        }
+        .Some(.Road) => h.lay(mut t, mut g, mut now, c, clicks)
+        .Some(.Build(on)) => {
+            let why = t.why_not(g, on, c.0, c.1)
+            now.marks.push(t.mark(c, if why.is_some() { BAD } else { GOOD }))
+            if c.1 + 1 < t.high { now.marks.push(t.mark((c.0, c.1 + 1), HERE)) }
+            if why is .Some(w) { now.hint = [w.clone()] }
+            if !clicks || why.is_some() { return }
+            let name = h.tools[h.tool ?? 0].name.clone()
+            let built = try t.build(mut g, name, c.0, c.1)
+            if built is .Err(No { why }) { h.say(g, why) } else {
+                // It's no use without a road.
+                h.tool = .Some(0)
+                h.from = .Some((c.0, c.1 + 1))
+                h.first = true
+            }
+        }
+        .Some(.Clear) => {
+            let stays = if t.building(c.0, c.1) is .Some(e) { t.fixed.contains(e) } else { false }
+            now.marks.push(t.mark(c, BAD))
+            if !clicks { return }
+            if stays || t.has_fixed(c) { h.say(g, "This one stays.") } else { t.clear(mut g, c.0, c.1) }
+        }
+    }
+}
+
+/// The flag of a building that stays is on this cell.
+fn Town.has_fixed(t: Town, c: (u64, u64)) -> bool { c.1 > 0 && t.at(c.0, c.1) is .Flag(_) && t.building(c.0, c.1 - 1) is .Some(e) && t.fixed.contains(e) }
+
+fn Town.mark(t: Town, c: (u64, u64), color: window.Color) -> window.Mark {
+    let (x, y) = t.middle_of(c.0, c.1)
+    window.Mark { x: x.to_f32(), y: y.to_f32(), wide: t.cell.to_f32(), color }
+}
+
+/// What is to be known of the building here.
+fn Town.tell(t: Town, mut g: engine.Game, mut now: window.Now, c: (u64, u64)) {
+    if t.building(c.0, c.1) is .Some(e) {
+        now.marks.push(t.mark(c, HERE))
+        now.hint = [t.kind_of(g, e)]
+        if t.flag_of(e) is .Some(f) && t.flags[f].roads.is_empty() { now.hint.push("no road goes to its flag") }
+        for l in g.about(e) { now.hint.push(l.clone()) }
+    }
+}
+
+fn Hand.lay(mut h: Hand, mut t: Town, mut g: engine.Game, mut now: window.Now, at: (u64, u64), clicks: bool) needs { rt.Code } {
+    let on_building = t.building(at.0, at.1).is_some()
+    if on_building && h.from.is_none() {
+        if clicks { g.set_once("click", .Bool(true)) }
+        t.tell(mut g, mut now, at)
+        return
+    }
+    // To a building is to its flag.
+    let c = if on_building { (at.0, at.1 + 1) } else { at }
+    let .Some(from) = h.from else {
+        let can = t.path_ends(g, c).is_some()
+        now.marks.push(t.mark(c, if can { GOOD } else { BAD }))
+        now.hint = ["Click where the road starts."]
+        if clicks && can { h.from = .Some(c) }
+        return
+    }
+    let path = t.path(g, from, c)
+    if path.is_empty() {
+        now.marks.push(t.mark(from, GOOD))
+        now.marks.push(t.mark(c, BAD))
+    }
+    for p in path { now.marks.push(t.mark(p, GOOD)) }
+    if !clicks { return }
+    let joins = !(t.at(c.0, c.1) is .Nothing)
+    let laid = try t.lay(mut g, from, c)
+    if laid is .Err(No { why }) { h.say(g, why) } else {
+        h.from = if joins { .None } else { .Some(c) }
+        if joins && h.first {
+            h.tool = .None
+            h.first = false
+        }
+    }
+}

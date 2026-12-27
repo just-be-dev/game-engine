@@ -6,7 +6,7 @@ namespace engine
 /// Go on with `rules`. If it doesn't fit this engine, the game stays as it is.
 pub fn Game.update(mut g: Game, move rules: Rules) needs { rt.Code } fails { Refused } {
     let Rules { script, words } = move rules
-    words.fit(g.inputs)?
+    words.fit(script, g.inputs)?
     let systems = systems_of(script, words, g.inputs)?
     let wishes = wishes_of(script)?
     for i in 0..g.world.groups.len() { fit(mut g.world.groups[i], mut g.script, mut script, mut g.notes) }

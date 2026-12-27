@@ -1,0 +1,158 @@
+/// Play a settlement in a folder: `rules.telos`, `map.txt`, and `pictures/` and `sounds/`.
+namespace town
+
+const USAGE: str = "usage: town [OPTION] FOLDER [SECONDS]\n\n  --plan FILE        let the program play these steps\n  --no-window        without a window, as fast as it goes, and tell how it went\n  --numbers          show how fast it goes\n  --speed N          so many times as fast, as F does with 4\n  --picture FILE     save the last frame as a PNG\n\nIt runs until you close the window, or for so many seconds. Save FOLDER/rules.telos to change the rules."
+
+/// As wide as the pictures of the ground.
+const CELL: f64 = 16.0
+
+struct Wanted { folder: str = "", plan: str = "", picture: str = "", hidden: bool = false, numbers: bool = false, speed: u64 = 1, seconds: u64 = 0 }
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock } {
+    let .Some(w) = wanted(std.os.args()) else {
+        std.sys.Stdio.eprintln(USAGE)
+        return 64
+    }
+    provide { std.tasks.PoolTasks, rt.Code.None, sdl.Host } {
+        let ran = try run(w)
+        if ran is .Err(No { why }) {
+            std.sys.Stdio.eprintln(why)
+            return 1
+        }
+    }
+    0
+}
+
+fn wanted(args: Vec<str>) -> Option<Wanted> {
+    let w = Wanted {}
+    let plain: Vec<str> = []
+    let i: u64 = 0
+    while i < args.len() {
+        match args[i] {
+            "--numbers" => w.numbers = true
+            "--no-window" => w.hidden = true
+            "--plan" | "--picture" | "--speed" => {
+                i += 1
+                if i == args.len() { return .None }
+                match args[i - 1] {
+                    "--plan" => w.plan = args[i].clone()
+                    "--picture" => w.picture = args[i].clone()
+                    _ => w.speed = std.num.parse_u64(args[i]) ?? { return .None }
+                }
+            }
+            a => {
+                if a.starts_with("-") { return .None }
+                plain.push(a.clone())
+            }
+        }
+        i += 1
+    }
+    if plain.is_empty() || plain.len() > 2 { return .None }
+    w.folder = plain[0].clone()
+    if plain.len() > 1 { w.seconds = std.num.parse_u64(plain[1]) ?? { return .None } }
+    .Some(move w)
+}
+
+fn read(path: str) -> str needs { std.sys.Fs } fails { No } { std.sys.Fs.read_text(path) catch { _ => fail No { why: "$path can't be read" } } }
+
+/// The game in this folder.
+pub fn open(folder: str, mut files: watch.Files) -> (engine.Game, Town) needs { std.sys.Fs, rt.Code } fails { No } {
+    let g = engine.Game.open("$folder/rules.telos", [("dt", .Float(1.0 / 60.0)), ("tick", .Int(0)), ("mouse_x", .Float(0.0)), ("mouse_y", .Float(0.0)), ("click", .Bool(false))], mut files) catch { engine.Refused { why } => fail No { why } }
+    let t = Town.new(mut g, read("$folder/map.txt")?, CELL)?
+    (move g, move t)
+}
+
+fn run(w: Wanted) needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.tasks.Tasks, rt.Code, sdl.Host } fails { No } {
+    let files = watch.Files.new()
+    let (g, t) = open(w.folder, mut files)?
+    let plan = Plan.of(if w.plan == "" { "" } else { read(w.plan)? })?
+    if w.hidden {
+        let most = if w.seconds == 0 { 1200 } else { w.seconds }
+        for i in 0..most * 60 {
+            plan.step(mut t, mut g)
+            g.tick()
+            t.tick(mut g)
+            for n in g.take_notes() { std.sys.Stdio.eprintln("${i / 60} s: $n") }
+            if i % 7200 == 0 { std.sys.Stdio.eprintln("${i / 60} s: ${t.told(g)}") }
+            if over(g) != 0 { break }
+        }
+        std.sys.Stdio.eprintln("${t.ticks / 60} s: ${t.told(g)}")
+        std.sys.Stdio.eprintln("${["not over", "won", "lost"][over(g).to_u64()]} after ${t.ticks / 60} seconds")
+        for x in g.trouble() { std.sys.Stdio.eprintln(x) }
+        return
+    }
+    let map = read("${w.folder}/map.txt")?
+    let hand = Hand {}
+    let world = (t.wide.to_f32() * CELL.to_f32(), (t.high + 2).to_f32() * CELL.to_f32())
+    let order = [x.clone() for x in ["Ground", "Road", "Flag", "Site", "Carrier"]]
+    let look = window.Look { title: "Glow and murk", world, picture: w.picture.clone(), numbers: w.numbers, order: move order }
+    let told: u64 = 0
+    let started = false
+    window.play(mut g, "${w.folder}/rules.telos", move files, look) { mut g, mut now => {
+        if !started {
+            now.speed = w.speed
+            started = true
+        }
+        turn(mut g, mut t, mut plan, mut hand, map, mut now)
+        for n in g.take_notes() { std.sys.Stdio.eprintln("${g.ticks / 60} s: $n") }
+        if w.numbers && now.numbers.second > told {
+            told = now.numbers.second
+            std.sys.Stdio.eprintln("$told s: ${g.world.len()} things, ${now.numbers.told_all()}")
+        }
+        w.seconds == 0 || g.ticks < w.seconds * 60
+    } } catch { window.NoWindow { why } => fail No { why } }
+}
+
+/// What happens in a frame, before the rules go on.
+pub fn turn(mut g: engine.Game, mut t: Town, mut plan: Plan, mut hand: Hand, map: str, mut now: window.Now) { provide { rt.Code.None } { frame(mut g, mut t, mut plan, mut hand, map, mut now) } }
+
+fn frame(mut g: engine.Game, mut t: Town, mut plan: Plan, mut hand: Hand, map: str, mut now: window.Now) needs { rt.Code } {
+    while t.ticks < g.ticks {
+        plan.step(mut t, mut g)
+        t.tick(mut g)
+    }
+    if over(g) != 0 && now.keys.go() {
+        g.clear()
+        let again = try Town.new(mut g, map, CELL)
+        match move again { .Ok(new) => t = move new, .Err(No { why }) => g.note(why) }
+        plan.start_again()
+        hand = Hand {}
+        return
+    }
+    hand.turn(mut t, mut g, mut now)
+}
+
+/// How the game ended, or 0.
+pub fn over(g: engine.Game) -> i64 {
+    for w in g.world.groups { if w.table.len > 0 && w.table.find("Round", "over") is .Some(c) { if w.table.columns[c].get(0) is .Int(n) { return n } } }
+    0
+}
+
+/// What each kind of building has done, and how the roads are.
+pub fn Town.told(t: Town, g: engine.Game) -> str {
+    let out: Vec<str> = []
+    for name in g.makers("Site") {
+        let (n, done, jars) = (0i64, 0i64, 0i64)
+        for f in t.flags { if f.building is .Some(e) && g.world.get(e, "Work", "count").is_some() && t.kind_of(g, e) == name {
+            n += 1
+            done += number(g, e, "Work", "count")
+            jars += number(g, e, "Out", "jar")
+        } }
+        if n > 0 { out.push("$n $name $done${if jars > 0 { " ($jars jars)" } else { "" }}") }
+    }
+    let murk: f64 = 0.0
+    let worst: f64 = 0.0
+    for e in t.ground { if g.world.get(e, "Ground", "murk") is .Some(.Float(x)) {
+        murk += x
+        worst = std.f64.max(worst, x)
+    } }
+    let (waiting, full) = t.jams()
+    "${std.text.join(out, ", ")}. Murk ${murk.to_u64()}, worst ${worst.to_u64()}. $waiting wait, $full flags full"
+}
+
+/// The script's name for the kind of building that this is.
+fn Town.kind_of(t: Town, g: engine.Game, e: engine.Entity) -> str {
+    let .Some(at) = g.world.find(e) else { return "" }
+    for name in g.makers("Site") { for c in g.world.groups[at.0].components { if engine.small_name(c) == name { return name.clone() } } }
+    ""
+}

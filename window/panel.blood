@@ -1,0 +1,111 @@
+/// The mouse, and what is drawn on top of the game for it: marks in the world, buttons, and a hint.
+namespace window
+
+pub struct Mouse {
+    /// In the world.
+    pub x: f64 = 0.0
+    pub y: f64 = 0.0
+    /// In the window.
+    at_x: f32 = 0.0
+    at_y: f32 = 0.0
+    left: bool = false
+    right: bool = false
+    /// The window's size, as the buttons go by it.
+    wide: f32 = 1.0
+    high: f32 = 1.0
+}
+
+/// The button of the mouse went down since the last frame.
+pub fn Mouse.clicked(m: Mouse) -> bool { m.left }
+pub fn Mouse.clicked_right(m: Mouse) -> bool { m.right }
+
+/// As if someone was there, and clicked if `clicks`.
+pub fn Mouse.over(x: f64, y: f64, clicks: bool) -> Mouse { Mouse { x, y, left: clicks } }
+
+fn Mouse.look(mut m: Mouse, world: (f32, f32)) needs { sdl.Host } {
+    let at: [f32; 2] = [0.0, 0.0]
+    let buttons = sdl.Host.mouse(mut at[..])
+    let (wide, high, _) = room()
+    let f = fit(world, (wide, high))
+    m.at_x = at[0]
+    m.at_y = at[1]
+    m.wide = wide
+    m.high = high
+    m.x = ((at[0] - f.left) / f.scale).to_f64()
+    m.y = ((at[1] - f.top) / f.scale).to_f64()
+    m.left = m.left || buttons & 1 != 0
+    m.right = m.right || buttons & 2 != 0
+}
+
+fn Mouse.settle(mut m: Mouse) {
+    m.left = false
+    m.right = false
+}
+
+/// A square in the world.
+@derive(Copy)
+pub struct Mark { pub x: f32, pub y: f32, pub wide: f32, pub color: Color }
+
+pub struct Button {
+    pub name: str
+    /// Smaller, below the name.
+    pub more: str = ""
+    /// The component whose picture it shows. Empty for none.
+    pub picture: str = ""
+    /// It's the one that is chosen.
+    pub on: bool = false
+}
+
+const BUTTON: (f32, f32) = (122.0, 40.0)
+const GAP: f32 = 6.0
+
+/// Where button `i` of `n` is: a row at the bottom, in the middle.
+fn place(i: u64, n: u64, room: (f32, f32)) -> (f32, f32) {
+    let all = n.to_f32() * (BUTTON.0 + GAP) - GAP
+    ((room.0 - all) / 2.0 + i.to_f32() * (BUTTON.0 + GAP), room.1 - BUTTON.1 - 10.0)
+}
+
+/// The button under the mouse.
+pub fn Now.pointed(n: Now) -> Option<u64> {
+    for i in 0..n.buttons.len() {
+        let (x, y) = place(i, n.buttons.len(), (n.mouse.wide, n.mouse.high))
+        let (mx, my) = (n.mouse.at_x, n.mouse.at_y)
+        if mx >= x && my >= y && mx < x + BUTTON.0 && my < y + BUTTON.1 { return .Some(i) }
+    }
+    .None
+}
+
+const LOW: Color = Color { red: 40, green: 43, blue: 58 }
+const CHOSEN: Color = Color { red: 96, green: 92, blue: 150 }
+const SOFT: Color = Color { red: 165, green: 168, blue: 185 }
+
+fn Frame.buttons(mut f: Frame, all: Vec<Button>, s: Shelf, width: f32, height: f32) {
+    for i in 0..all.len() {
+        let b = all[i]
+        let (x, y) = place(i, all.len(), (width, height))
+        f.box(x, y, BUTTON.0, BUTTON.1, if b.on { CHOSEN } else { LOW })
+        let picture = s.art.find_index({ a => a.picture >= 0 && a.component == b.picture })
+        if picture is .Some(p) {
+            let from = f.spots.len()
+            f.spots.push(sdl.Spot { x: x + 18.0, y: y + 20.0, size: 32.0 })
+            f.run(from, sdl.Run { first: 0, count: 0, picture: s.art[p].picture })
+        }
+        let left = x + if picture.is_some() { 37.0 } else { 8.0 }
+        f.text(b.name, left, y + 9.0, 8.0, WHITE, s.letters)
+        f.text(b.more, left, y + 23.0, 8.0, SOFT, s.letters)
+    }
+}
+
+/// Beside the mouse, and all of it in the window.
+fn Frame.hint(mut f: Frame, n: Now, width: f32, height: f32, letters: i32) {
+    let lines: Vec<str> = []
+    for h in n.hint { for l in std.text.split(h, "\n") { if l != "" { lines.push(l.clone()) } } }
+    if lines.is_empty() { return }
+    let longest: u64 = 0
+    for l in lines { longest = std.num.max(longest, l.len()) }
+    let (w, h) = (longest.to_f32() * 8.0 + 16.0, lines.len().to_f32() * 13.0 + 11.0)
+    let x = std.f32.max(std.f32.min(n.mouse.at_x + 18.0, width - w - 4.0), 4.0)
+    let y = std.f32.max(std.f32.min(n.mouse.at_y + 18.0, height - h - 60.0), 4.0)
+    f.box(x, y, w, h, Color { red: 12, green: 13, blue: 20, alpha: 225 })
+    for i in 0..lines.len() { f.text(lines[i], x + 8.0, y + 8.0 + i.to_f32() * 13.0, 8.0, if i == 0 { WHITE } else { SOFT }, letters) }
+}

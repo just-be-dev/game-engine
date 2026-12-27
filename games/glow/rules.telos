@@ -1,0 +1,580 @@
+// A settlement that lives on roads, in a land with magic in it. Change these rules while you play, and save.
+//
+// A building takes goods from its `In`, and what it makes goes to its `Out`. Carriers bring goods from there to whoever wants some.
+// Click a building to kindle it: it works faster, on the glow of the land around it, and leaves murk in jars. They go over the same
+// roads to a washhouse. If too many pile up, they burst, and the land there goes bad.
+
+import std/float
+import std/int
+
+type Position = { x: Float, y: Float }
+
+/// How far something reaches. A cell of the ground is 16 wide.
+type Body = { radius: Float }
+
+type Dot = { size: Float, red: Float, green: Float, blue: Float }
+
+/// A cell of the land. Buildings stand on their `kind`: 0 is meadow, 1 rock, 2 water, 3 forest. Roads need it to be `open`. `glow` and
+/// `murk` go from 0 to 100, and `spring` is how much glow comes up in a second.
+type Ground = { kind: Int, open: Bool, glow: Float, murk: Float, spring: Float }
+
+/// What is there to be used. Every field is a good, and needs a function of its name below.
+type In = { log: Int, board: Int, food: Int, ore: Int, jar: Int }
+
+/// What is ready to be fetched.
+type Out = { log: Int, board: Int, food: Int, ore: Int, jar: Int }
+
+/// How much of each to have there.
+type Want = { log: Int, board: Int, food: Int, ore: Int, jar: Int }
+
+type Goods = { log: Int, board: Int, food: Int, ore: Int, jar: Int }
+
+/// What kind of ground it stands on, and how many boards it still takes to build.
+type Site = { on: Int, left: Int }
+
+/// What a building does, over and over. `woods` need trees around, and `fields` clean land. A kindled one that `skips` needs nothing.
+type Recipe = { needs: Goods, gives: Goods, seconds: Float, woods: Bool, fields: Bool, skips: Bool }
+
+/// How far it is with the next piece, from 0 to 1, and how many are done.
+type Work = { part: Float, count: Int }
+
+type Kindle = { can: Bool, on: Bool, burns: Bool }
+
+/// The land that a building reaches, as it was a moment ago.
+type Around = { cells: Int, trees: Int, glow: Float, murk: Float }
+
+/// What the building does to each cell that it reaches, just now.
+type Spill = { murk: Float, glow: Float }
+
+/// How many cells a carrier walks in a second.
+type Carrier = { pace: Float }
+
+/// How the game goes. `over` is 0 while it does, 1 once it's won and 2 once it's lost.
+type Round = { time: Float, over: Int }
+
+type Meadow = { of: Int }
+
+type Rock = { of: Int }
+
+type Water = { of: Int }
+
+type Forest = { of: Int }
+
+type Spring = { of: Int }
+
+type Flag = { up: Bool }
+
+type Road = { paved: Bool }
+
+type Log = { of: Int }
+
+type Board = { of: Int }
+
+type Food = { of: Int }
+
+type Ore = { of: Int }
+
+type Jar = { of: Int }
+
+type Woodcutter = { of: Int }
+
+type Sawmill = { of: Int }
+
+type Farm = { of: Int }
+
+type Mine = { of: Int }
+
+type Washhouse = { of: Int }
+
+type Storehouse = { of: Int }
+
+type Lighthouse = { of: Int }
+
+/// A bit of light or murk in the air, for so many seconds.
+type Mote = { left: Float, up: Float }
+
+effect World =
+    | Round -> ()
+    | Mote(x: Float, y: Float, up: Float, murky: Bool) -> ()
+    | Despawn -> ()
+
+effect Sound =
+    | Burst -> ()
+    | Won -> ()
+    | Lost -> ()
+
+// The land.
+
+pub fn meadow(x: Float, y: Float) -> (Position, Body, Dot, Ground, Meadow) {
+    ({ x, y }, { radius: 8.8 }, plain(16.0), { kind: 0, open: true, glow: 50.0, murk: 0.0, spring: 0.25 }, { of: 0 })
+}
+
+pub fn rock(x: Float, y: Float) -> (Position, Body, Dot, Ground, Rock) {
+    ({ x, y }, { radius: 8.8 }, plain(16.0), { kind: 1, open: true, glow: 50.0, murk: 0.0, spring: 0.25 }, { of: 0 })
+}
+
+pub fn water(x: Float, y: Float) -> (Position, Body, Dot, Ground, Water) {
+    ({ x, y }, { radius: 8.8 }, plain(16.0), { kind: 2, open: false, glow: 50.0, murk: 0.0, spring: 0.25 }, { of: 0 })
+}
+
+pub fn forest(x: Float, y: Float) -> (Position, Body, Dot, Ground, Forest) {
+    ({ x, y }, { radius: 8.8 }, plain(16.0), { kind: 3, open: false, glow: 50.0, murk: 0.0, spring: 0.25 }, { of: 0 })
+}
+
+/// Glow comes up here all the time.
+pub fn spring(x: Float, y: Float) -> (Position, Body, Dot, Ground, Spring) {
+    ({ x, y }, { radius: 8.8 }, plain(16.0), { kind: 0, open: false, glow: 100.0, murk: 0.0, spring: 12.0 }, { of: 0 })
+}
+
+// Roads.
+
+pub fn flag(x: Float, y: Float) -> (Position, Dot, Flag) {
+    ({ x, y }, plain(16.0), { up: true })
+}
+
+pub fn road(x: Float, y: Float) -> (Position, Dot, Road) {
+    ({ x, y }, plain(16.0), { paved: true })
+}
+
+pub fn carrier(x: Float, y: Float) -> (Position, Body, Dot, Carrier) {
+    ({ x, y }, { radius: 0.5 }, plain(12.0), { pace: 3.0 })
+}
+
+// Goods.
+
+pub fn log(x: Float, y: Float) -> (Position, Dot, Log) {
+    ({ x, y }, plain(8.0), { of: 0 })
+}
+
+pub fn board(x: Float, y: Float) -> (Position, Dot, Board) {
+    ({ x, y }, plain(8.0), { of: 1 })
+}
+
+pub fn food(x: Float, y: Float) -> (Position, Dot, Food) {
+    ({ x, y }, plain(8.0), { of: 2 })
+}
+
+pub fn ore(x: Float, y: Float) -> (Position, Dot, Ore) {
+    ({ x, y }, plain(8.0), { of: 3 })
+}
+
+pub fn jar(x: Float, y: Float) -> (Position, Dot, Jar) {
+    ({ x, y }, plain(8.0), { of: 4 })
+}
+
+// Buildings. Each function that gives a `Site` and isn't on the map gets a button, in this order.
+
+pub fn woodcutter(x: Float, y: Float) -> (Position, Body, Dot, Site, Recipe, In, Out, Want, Work, Kindle, Around, Spill, Woodcutter) {
+    let recipe = { needs: none(), gives: { ..none(), log: 1 }, seconds: 5.0, woods: true, fields: false, skips: false }
+    ({ x, y }, { radius: 32.0 }, plain(16.0), { on: 0, left: 2 }, recipe, none(), none(), none(), fresh(), ready(), nowhere(), clean(), { of: 0 })
+}
+
+pub fn sawmill(x: Float, y: Float) -> (Position, Body, Dot, Site, Recipe, In, Out, Want, Work, Kindle, Around, Spill, Sawmill) {
+    let recipe = { needs: { ..none(), log: 1 }, gives: { ..none(), board: 1 }, seconds: 4.0, woods: false, fields: false, skips: false }
+    ({ x, y }, { radius: 32.0 }, plain(16.0), { on: 0, left: 2 }, recipe, none(), none(), none(), fresh(), ready(), nowhere(), clean(), { of: 0 })
+}
+
+pub fn farm(x: Float, y: Float) -> (Position, Body, Dot, Site, Recipe, In, Out, Want, Work, Kindle, Around, Spill, Farm) {
+    let recipe = { needs: none(), gives: { ..none(), food: 1 }, seconds: 8.0, woods: false, fields: true, skips: false }
+    ({ x, y }, { radius: 32.0 }, plain(16.0), { on: 0, left: 3 }, recipe, none(), none(), none(), fresh(), ready(), nowhere(), clean(), { of: 0 })
+}
+
+pub fn mine(x: Float, y: Float) -> (Position, Body, Dot, Site, Recipe, In, Out, Want, Work, Kindle, Around, Spill, Mine) {
+    let recipe = { needs: { ..none(), food: 1 }, gives: { ..none(), ore: 1 }, seconds: 6.0, woods: false, fields: false, skips: true }
+    ({ x, y }, { radius: 32.0 }, plain(16.0), { on: 1, left: 4 }, recipe, none(), none(), none(), fresh(), ready(), nowhere(), clean(), { of: 0 })
+}
+
+/// Washes murk out of the jars, and the glow in it goes back to the land.
+pub fn washhouse(x: Float, y: Float) -> (Position, Body, Dot, Site, Recipe, In, Out, Want, Work, Kindle, Around, Spill, Washhouse) {
+    let recipe = { needs: { ..none(), jar: 1 }, gives: none(), seconds: 4.0, woods: false, fields: false, skips: false }
+    let cold = { can: false, on: false, burns: false }
+    ({ x, y }, { radius: 32.0 }, plain(16.0), { on: 0, left: 4 }, recipe, none(), none(), none(), fresh(), cold, nowhere(), clean(), { of: 0 })
+}
+
+/// Where you start. If murk gets this far, all is lost.
+pub fn storehouse(x: Float, y: Float) -> (Position, Body, Dot, Site, Recipe, In, Out, Want, Work, Kindle, Around, Spill, Storehouse) {
+    let recipe = { needs: none(), gives: none(), seconds: 0.0, woods: false, fields: false, skips: false }
+    let cold = { can: false, on: false, burns: false }
+    let stock = { ..none(), board: 18, food: 4 }
+    ({ x, y }, { radius: 32.0 }, plain(16.0), { on: 0, left: 0 }, recipe, none(), stock, none(), fresh(), cold, nowhere(), clean(), { of: 0 })
+}
+
+/// Light it, and the game is won.
+pub fn lighthouse(x: Float, y: Float) -> (Position, Body, Dot, Site, Recipe, In, Out, Want, Work, Kindle, Around, Spill, Lighthouse) {
+    let recipe = { needs: { ..none(), board: 30, ore: 120 }, gives: none(), seconds: 5.0, woods: false, fields: false, skips: false }
+    let cold = { can: false, on: false, burns: false }
+    ({ x, y }, { radius: 32.0 }, plain(16.0), { on: 0, left: 0 }, recipe, none(), none(), none(), fresh(), cold, nowhere(), clean(), { of: 0 })
+}
+
+fn none() -> { log: Int, board: Int, food: Int, ore: Int, jar: Int } {
+    { log: 0, board: 0, food: 0, ore: 0, jar: 0 }
+}
+
+fn fresh() -> Work {
+    { part: 0.0, count: 0 }
+}
+
+fn ready() -> Kindle {
+    { can: true, on: false, burns: false }
+}
+
+fn nowhere() -> Around {
+    { cells: 0, trees: 0, glow: 0.0, murk: 0.0 }
+}
+
+fn clean() -> Spill {
+    { murk: 0.0, glow: 0.0 }
+}
+
+fn plain(size: Float) -> Dot {
+    { size, red: 1.0, green: 1.0, blue: 1.0 }
+}
+
+pub fn round() -> Round {
+    { time: 0.0, over: 0 }
+}
+
+pub fn mote(x: Float, y: Float, up: Float, murky: Bool) -> (Position, Dot, Mote) {
+    let dot = match {
+        murky => { size: 3.0, red: 0.65, green: 0.3, blue: 0.9 }
+        _ => { size: 2.5, red: 1.0, green: 0.9, blue: 0.5 }
+    }
+    ({ x, y }, dot, { left: 1.2, up })
+}
+
+pub fn begin(tick: Int) -> () requires World {
+    match {
+        tick == 0 => World.Round
+        _ => ()
+    }
+}
+
+// What buildings do.
+
+/// A click on a building kindles it, and another one puts it out.
+pub fn kindle(p: Position, s: Site, k: Kindle, click: Bool, mouse_x: Float, mouse_y: Float) -> Kindle {
+    let near = float.abs(p.x - mouse_x) < 8.0 && float.abs(p.y - mouse_y) < 8.0
+    match {
+        click && near && k.can && s.left == 0 => { ..k, on: k.on == false }
+        _ => k
+    }
+}
+
+/// What each has to have there: boards until it stands, and then enough for six pieces.
+pub fn wish(s: Site, r: Recipe, k: Kindle, l: Work) -> Want {
+    let n = r.needs
+    let many = match {
+        k.burns && r.skips => 0
+        n.board >= 10 => match {
+            l.count > 0 => 0
+            _ => 1
+        }
+        _ => 6
+    }
+    match {
+        s.left > 0 => { ..none(), board: s.left }
+        _ => { log: n.log * many, board: n.board * many, food: n.food * many, ore: n.ore * many, jar: n.jar * many }
+    }
+}
+
+/// Each board that arrives brings a site further.
+pub fn build(s: Site, i: In) -> (Site, In) {
+    match {
+        s.left > 0 && i.board > 0 => ({ ..s, left: s.left - 1 }, { ..i, board: i.board - 1 })
+        _ => (s, i)
+    }
+}
+
+pub fn burn(s: Site, k: Kindle, a: Around) -> Kindle {
+    { ..k, burns: k.on && s.left == 0 && a.glow > 4.0 }
+}
+
+/// Make the next piece, if everything for it is there. A kindled one leaves a jar of murk with every third.
+pub fn work(s: Site, r: Recipe, i: In, o: Out, l: Work, k: Kindle, a: Around, dt: Float) -> (In, Out, Work, Spill) {
+    let n = r.needs
+    let g = r.gives
+    let has = i.log >= n.log && i.board >= n.board && i.food >= n.food && i.ore >= n.ore && i.jar >= n.jar
+    let skips = k.burns && r.skips
+    let room = o.log + o.board + o.food + o.ore < 5
+    let trees = match {
+        r.woods => float.min(1.0, float.from(a.trees) / 4.0)
+        _ => 1.0
+    }
+    let soil = match {
+        r.fields => float.clamp(1.0 - a.murk / 25.0, 0.0, 1.0)
+        _ => 1.0
+    }
+    // Nobody works in thick murk, but magic doesn't mind. Only you can put it out.
+    let pace = match {
+        s.left > 0 || r.seconds == 0.0 || room == false || (has || skips) == false => 0.0
+        k.burns => 3.0
+        a.murk > 60.0 => 0.0
+        _ => 1.0
+    }
+    let part = l.part + dt * pace * trees * soil / float.max(r.seconds, 0.1)
+    let murky = match {
+        k.burns && int.mod_floor(l.count, 3) == 2 => 1
+        _ => 0
+    }
+    let bursts = o.jar > 4
+    let burst = match {
+        bursts => 30.0
+        _ => 0.0
+    }
+    let lost = match {
+        bursts => 1
+        _ => 0
+    }
+    match {
+        part < 1.0 => (i, { ..o, jar: o.jar - lost }, { ..l, part }, { murk: burst, glow: 0.0 })
+        _ => {
+            let used = match {
+                skips => none()
+                _ => { log: n.log, board: n.board, food: n.food, ore: n.ore, jar: n.jar }
+            }
+            let washed = float.from(used.jar)
+            let left = { log: i.log - used.log, board: i.board - used.board, food: i.food - used.food, ore: i.ore - used.ore, jar: i.jar - used.jar }
+            let made = { log: o.log + g.log, board: o.board + g.board, food: o.food + g.food, ore: o.ore + g.ore, jar: o.jar + murky - lost }
+            (left, made, { part: 0.0, count: l.count + 1 }, { murk: burst - washed * 2.0, glow: washed * 4.0 })
+        }
+    }
+}
+
+pub fn pop(o: Out) -> () requires Sound {
+    match {
+        o.jar > 4 => Sound.Burst
+        _ => ()
+    }
+}
+
+pub fn forget(s: Site, a: Around) -> Around {
+    nowhere()
+}
+
+/// Look at every cell that the building reaches, and keep the mean.
+pub fn sense(s: Site, a: Around, other: { g: Ground }) -> Around {
+    let n = float.from(a.cells)
+    let tree = match {
+        other.g.kind == 3 => 1
+        _ => 0
+    }
+    { cells: a.cells + 1, trees: a.trees + tree, glow: (a.glow * n + other.g.glow) / (n + 1.0), murk: (a.murk * n + other.g.murk) / (n + 1.0) }
+}
+
+// What the land does.
+
+/// A kindled building lives on the glow around it.
+pub fn give(g: Ground, other: { k: Kindle, s: Spill }, dt: Float) -> Ground {
+    let taken = match {
+        other.k.burns => 0.5 * dt
+        _ => 0.0
+    }
+    { ..g, glow: float.clamp(g.glow - taken + other.s.glow, 0.0, 100.0), murk: float.clamp(g.murk + other.s.murk, 0.0, 100.0) }
+}
+
+/// Glow and murk go to where there is less.
+pub fn seep(g: Ground, other: { g: Ground }, dt: Float) -> Ground {
+    { ..g, glow: g.glow + (other.g.glow - g.glow) * 0.10 * dt, murk: g.murk + (other.g.murk - g.murk) * 0.06 * dt }
+}
+
+/// Glow comes back, but not where there's murk. Murk fades very slowly.
+pub fn heal(g: Ground, dt: Float) -> Ground {
+    let clear = float.max(0.0, 1.0 - g.murk / 40.0)
+    { ..g, glow: float.min(100.0, g.glow + g.spring * clear * dt), murk: g.murk * (1.0 - 0.003 * dt) }
+}
+
+/// Nobody walks fast through murk.
+pub fn trudge(c: Carrier, other: { g: Ground }) -> Carrier {
+    { pace: 3.0 * float.clamp(1.0 - other.g.murk / 90.0, 0.2, 1.0) }
+}
+
+// How it ends.
+
+pub fn count(r: Round, dt: Float) -> Round {
+    match {
+        r.over == 0 => { ..r, time: r.time + dt }
+        _ => r
+    }
+}
+
+pub fn win(r: Round, the: { h: Lighthouse, l: Work }) -> Round requires Sound {
+    match {
+        r.over == 0 && the.l.count > 0 => {
+            Sound.Won
+            { ..r, over: 1 }
+        }
+        _ => r
+    }
+}
+
+pub fn lose(r: Round, the: { h: Storehouse, a: Around }) -> Round requires Sound {
+    match {
+        r.over == 0 && the.a.murk > 40.0 => {
+            Sound.Lost
+            { ..r, over: 2 }
+        }
+        _ => r
+    }
+}
+
+// How it looks.
+
+/// Light rises from what is kindled, and murk from jars that nobody fetches.
+pub fn shimmer(p: Position, k: Kindle, o: Out, tick: Int) -> () requires World {
+    let turn = int.mod_floor(tick + float.floor(p.x), 20)
+    let side = random(float.from(tick) + p.x) * 14.0 - 7.0
+    match {
+        turn == 0 && k.burns => World.Mote(p.x + side, p.y, 12.0, false)
+        turn == 10 && o.jar >= 3 => World.Mote(p.x + side, p.y + 4.0, 7.0, true)
+        _ => ()
+    }
+}
+
+/// Bursting jars.
+pub fn splash(p: Position, o: Out) -> () requires World {
+    match {
+        o.jar > 4 => {
+            World.Mote(p.x - 9.0, p.y, 9.0, true)
+            World.Mote(p.x - 5.0, p.y - 4.0, 14.0, true)
+            World.Mote(p.x, p.y, 18.0, true)
+            World.Mote(p.x + 5.0, p.y - 4.0, 14.0, true)
+            World.Mote(p.x + 9.0, p.y, 9.0, true)
+        }
+        _ => ()
+    }
+}
+
+pub fn rise(p: Position, m: Mote, dt: Float) -> Position {
+    { ..p, y: p.y - m.up * dt }
+}
+
+pub fn fade(m: Mote, dt: Float) -> Mote requires World {
+    match {
+        m.left <= 0.0 => World.Despawn
+        _ => ()
+    }
+    { ..m, left: m.left - dt }
+}
+
+/// From 0 to 1, and always the same for the same `seed`.
+fn random(seed: Float) -> Float {
+    let x = float.sin(seed * 12.9898 + 78.233) * 43758.5453
+    x - float.from(float.floor(x))
+}
+
+pub fn show_ground(g: Ground, d: Dot) -> Dot {
+    let light = 0.55 + g.glow / 220.0
+    let bad = float.min(1.0, g.murk / 60.0)
+    let red = match g.kind {
+        1 => 0.55
+        2 => 0.20
+        3 => 0.22
+        _ => 0.40
+    }
+    let green = match g.kind {
+        1 => 0.55
+        2 => 0.42
+        3 => 0.45
+        _ => 0.66
+    }
+    let blue = match g.kind {
+        1 => 0.60
+        2 => 0.75
+        3 => 0.30
+        _ => 0.36
+    }
+    let shine = float.max(0.0, g.glow - 60.0) / 80.0
+    let more = match {
+        g.spring > 1.0 => 0.25
+        _ => 0.0
+    }
+    let r = float.min(1.0, red * light + shine * 0.3 + more)
+    let n = float.min(1.0, green * light + shine * 0.4 + more)
+    let b = float.min(1.0, blue * light + shine * 0.3 + more)
+    { ..d, red: r + (0.30 - r) * bad, green: n + (0.08 - n) * bad, blue: b + (0.34 - b) * bad }
+}
+
+/// Dark until it stands, golden while it burns, and purple before its jars burst.
+pub fn show_building(s: Site, k: Kindle, o: Out, d: Dot, tick: Int) -> Dot {
+    let blink = int.mod_floor(tick / 15, 2) == 0
+    match {
+        s.left > 0 => { ..d, red: 0.4, green: 0.4, blue: 0.45 }
+        o.jar >= 3 && blink => { ..d, red: 0.8, green: 0.3, blue: 1.0 }
+        k.burns => { ..d, red: 1.0, green: 0.85, blue: 0.35 }
+        k.on => { ..d, red: 0.8, green: 0.75, blue: 0.7 }
+        _ => { ..d, red: 1.0, green: 1.0, blue: 1.0 }
+    }
+}
+
+/// What the player reads about the building under the mouse.
+pub fn about(s: Site, r: Recipe, i: In, o: Out, a: Around, k: Kindle) -> String {
+    let n = r.needs
+    let murk = float.floor(a.murk)
+    let glow = float.floor(a.glow)
+    let there = listed(i.log, i.board, i.food, i.ore, i.jar)
+    let made = listed(o.log, o.board, o.food, o.ore, o.jar)
+    let state = match {
+        s.left > 0 => "needs {s.left} more boards"
+        k.burns => "kindled"
+        a.murk > 60.0 => "nobody works in this murk"
+        k.on => "kindled, but there's no glow left"
+        r.woods && a.trees == 0 => "there are no trees near"
+        r.fields && a.murk > 10.0 => "the fields suffer from murk"
+        i.food < n.food => "waits for food"
+        i.log < n.log => "waits for logs"
+        _ => ""
+    }
+    "{state}\nin: {there}\nout: {made}\nglow {glow}, murk {murk}"
+}
+
+fn listed(log: Int, board: Int, food: Int, ore: Int, jar: Int) -> String {
+    let logs = some(log, "log")
+    let boards = some(board, "board")
+    let foods = some(food, "food")
+    let ores = some(ore, "ore")
+    let jars = some(jar, "murk")
+    let all = "{logs}{boards}{foods}{ores}{jars}"
+    match all {
+        "" => "nothing"
+        _ => all
+    }
+}
+
+fn some(n: Int, what: String) -> String {
+    match n {
+        0 => ""
+        _ => "{n} {what} "
+    }
+}
+
+pub fn goal(the: { h: Lighthouse, i: In }) -> String {
+    "lighthouse: {the.i.board} of 30 boards, {the.i.ore} of 120 ore"
+}
+
+pub fn clock(the: { r: Round }) -> String {
+    let minutes = float.floor(the.r.time / 60.0)
+    let seconds = float.floor(the.r.time) - minutes * 60
+    match {
+        seconds < 10 => "{minutes}:0{seconds}"
+        _ => "{minutes}:{seconds}"
+    }
+}
+
+/// What to do first.
+pub fn help(the: { h: Lighthouse, i: In, l: Work }) -> String {
+    match {
+        the.l.count > 0 || the.i.ore > 12 => ""
+        the.i.ore > 0 => "Click the mine to kindle it: faster, and with no food.\nIt leaves murk. Build a washhouse near it, or it spills."
+        the.i.board > 2 => "Now ore: a mine on the grey rock, and a farm to feed it.\nBring them to the lighthouse by road."
+        _ => "Bring it boards: a woodcutter by the trees, and a sawmill.\nPick them below, and connect all of it to the storehouse."
+    }
+}
+
+pub fn title(the: { r: Round }) -> String {
+    let time = float.floor(the.r.time)
+    match the.r.over {
+        1 => "The light is on\nIt took you {time} seconds. Press space to start again."
+        2 => "Lost to the murk\nIt reached your storehouse. Press space to start again."
+        _ => ""
+    }
+}

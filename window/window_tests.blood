@@ -100,7 +100,7 @@ test "a frame has a dot for whoever has a place" {
         g.tick()
         assert g.world.get(player, "Position", "x") is .Some(x) && x == columns.Value.Float(102.0)
         let f = Frame {}
-        f.things(g.world, [Art { component: "Steered", picture: 3, size: 12.0 }], fit((400.0, 300.0), (800.0, 600.0)))
+        f.things(g.world, [Art { component: "Steered", picture: 3, size: 12.0 }], fit((400.0, 300.0), (800.0, 600.0)), [])
         assert f.spots.len() == 2 && f.runs.len() == 2
         assert f.spots[0].x == 10.0 && f.spots[0].y == 20.0 && f.spots[0].size == 1.0 && f.runs[0].picture == sdl.DOTS && f.runs[0].scale == 2.0
         // The second has a picture, and is as large as its dot.
@@ -143,7 +143,7 @@ test "the picture shows the dots, turned pictures and what is wrong" {
         let look = Look { title: "", world: (400.0, 300.0), numbers: true }
         // More than are on their way at once.
         for _ in 0..5 {
-            f.paint(mut g, Numbers {}, look, shelf)
+            f.paint(mut g, Now {}, look, shelf)
             assert f.show(true)
         }
         // Green in the middle of the dot and at its edge, and nearly black beside it.
@@ -151,7 +151,7 @@ test "the picture shows the dots, turned pictures and what is wrong" {
         assert sdl.Host.pixel(200, 162) == 0x181920 && sdl.Host.pixel(208, 158) == 0x181920
         g.broken = "it's wrong"
         let before = bright(50, 62)
-        f.paint(mut g, Numbers {}, look, shelf)
+        f.paint(mut g, Now {}, look, shelf)
         assert f.show(true)
         let after = bright(50, 62)
         // An L of letters: a picture that is turned a quarter to the right.

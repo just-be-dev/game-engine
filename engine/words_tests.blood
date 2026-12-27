@@ -149,6 +149,15 @@ test "what doesn't fit is refused by name" {
     provide { std.tasks.PoolTasks } {
         assert refusal("type A = { n: Int }\neffect Sound = | Pop(size: Float) -> ()\npub fn f(a: A) -> () requires Sound { Sound.Pop(1.0) }")? == "Sound.Pop can take `volume: Float` and `pitch: Float`, and nothing else"
         assert refusal("pub fn title(what: Int) -> String { \"{what}\" }")?.starts_with("title takes `what: Int`, and the engine has ")
-        assert (try script("type A = { n: Int }\npub fn title(a: A) -> String { \"{a.n}\" }")).is_err()
+        assert refusal("pub fn about(what: String) -> String { what }")? == "about takes a String, and that's no component"
+    }
+}
+
+test "the game says something of one thing" {
+    provide { std.tasks.PoolTasks, rt.Code.None } {
+        let g = game("type A = { n: Int }\ntype B = { n: Int }\npub fn one(n: Int) -> A { { n: n } }\npub fn both() -> (A, B) { ({ n: 1 }, { n: 2 }) }\npub fn about(a: A) -> String { \"A {a.n}\" }\npub fn more(a: A, b: B) -> String { \"{a.n} and {b.n}\" }\npub fn grow(a: A) -> A { { n: a.n + 1 } }")?
+        let a = g.spawn("one", [.Int(7)])?
+        let b = g.spawn("both", [])?
+        assert g.about(a) == ["A 7"] && g.about(b) == ["A 1", "1 and 2"] && g.say() == []
     }
 }

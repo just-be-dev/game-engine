@@ -47,6 +47,7 @@ pub extern service Host {
     fn look() -> bool = "host_look"
     fn pressed() -> u32 = "host_pressed"
     fn held(key: u32) -> bool = "host_held"
+    fn mouse(@ptr mut at: [f32]) -> u32 = "host_mouse"
     fn pad(@ptr mut stick: [f32], @ptr mut buttons: [u32]) -> bool = "host_pad"
     fn picture(path: std.ffi.CStr, cell: u32, @ptr mut size: [u32]) -> i32 = "host_picture"
     fn letters() -> i32 = "host_letters"
