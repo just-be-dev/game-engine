@@ -1,8 +1,8 @@
-name: Checks
+name: Unseen
 on:
   pull_request:
   push:
-    branches: [main, glow]
+    branches: [unseen]
   workflow_dispatch:
 
 permissions:
@@ -17,15 +17,16 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        os: [macos-latest]
     name: tests on ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
         with:
           submodules: true
           persist-credentials: false
+          fetch-depth: 0
       - name: Install Blood
         env:
           # mise.toml names it too: change them together.
@@ -44,52 +45,34 @@ jobs:
           mkdir -p "$home"
           tar -xzf "$archive" -C "$home"
           echo "$home" >> "$GITHUB_PATH"
-      # SDL compiles against the headers. The window goes on a screen that nobody sees, drawn by a processor instead of a graphics card.
-      - name: Install what SDL needs on Linux
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update -q
-          sudo apt-get install -y -q libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxfixes-dev libasound2-dev xvfb mesa-vulkan-drivers
-          Xvfb :9 -screen 0 1400x1000x24 &
-          echo "DISPLAY=:9" >> "$GITHUB_ENV"
       - uses: actions/cache@v4
         with:
           path: sdl/lib
           key: sdl-${{ matrix.os }}-${{ hashFiles('sdl/build.sh', 'sdl/config/*', '.gitmodules') }}
-      - run: sdl/build.sh
-      - run: blood pkg fetch
-      - run: blood check engine sdl window demo play town
-      - run: blood test engine window play town
-      - run: mkdir -p out && blood build demo.main -o out/demo && blood build play.main -o out/play && blood build town.main -o out/town
-      - run: out/demo --time demo/rules.telos
-      - name: Play in a window for ten seconds, and change a rule
+      - run: sdl/build.sh && blood pkg fetch && mkdir -p out && blood build town.main -o out/town && blood build demo.main -o out/demo
+      - name: Build the demo that ran last evening, with the old window
         run: |
-          cp demo/rules.telos out/live.telos
-          (sleep 5 && sed -i.bak 's/green: healthy, blue: healthy/green: healthy, blue: 0.1/' out/live.telos) &
-          out/demo --picture out/window.png out/live.telos 100000 10 2>&1 | tee out/log
-          grep -q 'new rules' out/log
-          test -s out/window.png
-      - name: Play the game for ten seconds, and change a rule
+          git worktree add -q ../old 70c16ef
+          cd ../old && git submodule update --init -q && blood pkg fetch && mkdir -p out && blood build demo.main -o out/demo
+      - name: Hide the windows
         run: |
-          cp -R games/swarm out/swarm
-          (sleep 5 && sed -i.bak 's/speed: 130.0/speed: 200.0/' out/swarm/rules.telos) &
-          out/play --numbers --picture out/swarm.png out/swarm 10 2>&1 | tee out/log
-          grep -q 'new rules' out/log
-          if grep -E "can't be|paused|slow" out/log; then exit 1; fi
-          test -s out/swarm.png
-      - run: games/glow/plans/compare.sh
-      - name: Let the program play the settlement, and change a rule
+          cp -R games/glow out/long
+          sed -i.bak 's/the.l.count > 0 =>/the.l.count > 1000000 =>/; s/the.a.murk > 40.0 =>/the.a.murk > 1000000.0 =>/' out/long/rules.telos
+          cat > out/hide.sh <<'EOF'
+          # NAME COMMAND...: seen for 12 s, hidden for 12, seen for 8, with the screen asleep for 12, and seen again
+          name=$1; shift
+          "$@" > out/$name.log 2>&1 & pid=$!
+          say() { echo "--- $1" >> out/$name.log; }
+          e() { osascript -e "tell application \"System Events\" to $1" 2>&1 | sed 's/^/e: /' >> out/$name.log; }
+          sleep 12; say hidden; e "set visible of (first process whose unix id is $pid) to false"; sleep 1; e "get visible of (first process whose unix id is $pid)"; sleep 11
+          say shown; e "set visible of (first process whose unix id is $pid) to true"; e "set frontmost of (first process whose unix id is $pid) to true"; sleep 8
+          say 'screen asleep'; pmset displaysleepnow; sleep 12; say 'screen on'; caffeinate -u -t 3; sleep 8
+          kill $pid; sed "s/^/$name: /" out/$name.log | cut -c1-190
+          EOF
+          bash out/hide.sh new out/town --numbers --plan games/glow/plans/some.txt out/long
+          bash out/hide.sh demo out/demo demo/rules.telos 30000
+          bash out/hide.sh old ../old/out/demo demo/rules.telos 30000
+      - name: Play for 12 minutes, 4 times as fast
         run: |
-          cp -R games/glow out/glow
-          (sleep 4 && sed -i.bak 's/pace: 3.0 \* float/pace: 4.0 * float/' out/glow/rules.telos) &
-          out/town --speed 4 --numbers --plan games/glow/plans/some.txt --picture out/glow.png out/glow 60 2>&1 | tee out/log
-          grep -q 'new rules' out/log
-          if grep -E "can't be|paused|slow" out/log; then exit 1; fi
-          test -s out/glow.png
-      - uses: actions/upload-artifact@v4
-        with:
-          name: window on ${{ matrix.os }}
-          path: |
-            out/window.png
-            out/swarm.png
-            out/glow.png
+          (for i in $(seq 1 24); do sleep 30; echo "MEMORY $((i * 30)) $(ps -o rss= -p $(pgrep -f 'out/town --speed'))"; done) &
+          out/town --speed 4 --numbers --plan games/glow/plans/some.txt out/long 2880 2>&1 | awk '/^[0-9]+ s:/ { if ($1 % 60 == 1 || $4 < 50) print; next } { print }'
