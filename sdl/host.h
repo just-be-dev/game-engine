@@ -63,3 +63,5 @@ void host_wait(uint64_t ns);
 
 // Whether any of the window can be seen. It's false when it is minimized, all of it is behind others, or a Mac's screen is off.
 bool host_seen(void);
+// What the cores have worked for this program since it started, in billionths of a second.
+uint64_t host_worked(void);

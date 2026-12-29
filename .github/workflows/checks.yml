@@ -75,21 +75,24 @@ jobs:
           (sleep 5 && sed -i.bak 's/speed: 130.0/speed: 200.0/' out/swarm/rules.telos) &
           out/play --numbers --picture out/swarm.png out/swarm 10 2>&1 | tee out/log
           grep -q 'new rules' out/log
-          if grep -E "can't be|paused|slow" out/log; then exit 1; fi
+          if grep -E "can't be|paused|is slow" out/log; then exit 1; fi
           test -s out/swarm.png
+      - run: games/playtest.sh
       - run: games/glow/plans/compare.sh
       - name: Let the program play the settlement, and change a rule
         run: |
           cp -R games/glow out/glow
-          (sleep 4 && sed -i.bak 's/pace: 3.0 \* float/pace: 4.0 * float/' out/glow/rules.telos) &
+          (sleep 4 && sed -i.bak 's/carrier_pace() -> Float { 3.0 }/carrier_pace() -> Float { 4.0 }/' out/glow/rules.telos) &
           out/town --speed 4 --numbers --plan games/glow/plans/some.txt --picture out/glow.png out/glow 60 2>&1 | tee out/log
           grep -q 'new rules' out/log
-          if grep -E "can't be|paused|slow" out/log; then exit 1; fi
+          if grep -E "can't be|paused|is slow" out/log; then exit 1; fi
           test -s out/glow.png
       - uses: actions/upload-artifact@v4
         with:
           name: window on ${{ matrix.os }}
           path: |
             out/window.png
+            out/playtest/*.png
+            out/slow/*.json
             out/swarm.png
             out/glow.png

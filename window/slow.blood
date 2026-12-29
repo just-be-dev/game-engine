@@ -1,0 +1,150 @@
+/// What went on around a stutter.
+///
+/// The last seconds are always kept in memory, and cost next to nothing. After a frame that came much too late they're saved as a file in the
+/// Trace Event Format, which ui.perfetto.dev and Chrome's own `chrome://tracing` show as a timeline.
+namespace window
+
+/// This long between two frames is a stutter: at least two of sixty in a second are missing.
+const LATE_NS: u64 = 50_000_000
+
+/// So many frames are kept, which is ten seconds.
+const KEPT: u64 = 600
+
+/// So many come after the late one before it's all saved.
+const AFTER: u64 = 60
+
+/// No more files than this in one game, and so long between two.
+const FILES: u64 = 5
+const APART_NS: u64 = 30_000_000_000
+
+/// One frame, from when the last one was on the screen. These are times on the same clock, in the order in which they come.
+struct Went {
+    start: u64
+    waited: u64 = 0
+    asked: u64 = 0
+    ticked: u64 = 0
+    sounded: u64 = 0
+    drawn: u64 = 0
+    shown: u64 = 0
+    /// What the cores did for this program in it.
+    worked: u64 = 0
+    things: u64 = 0
+    version: u64 = 0
+    /// What each rule took, by its place in the names of its version.
+    rules: Vec<u64> = []
+    /// Nobody could see the window, so nobody waited for this.
+    hidden: bool = false
+}
+
+struct Slow {
+    /// Where the files go. Without it, none are made.
+    to: str = "out/slow"
+    /// In a circle: the oldest is at `next` once there are `KEPT`.
+    frames: Vec<Went> = []
+    next: u64 = 0
+    names: Vec<(u64, Vec<str>)> = []
+    now: Went
+    worked: u64 = 0
+    /// How many frames there were.
+    count: u64 = 0
+    /// The late one, and how many frames came after it.
+    late: Option<(Went, u64)> = .None
+    saved: u64 = 0
+    last: u64 = 0
+}
+
+fn Slow.of(now: u64, worked: u64) -> Slow { Slow { now: Went { start: now }, worked } }
+
+/// A tick is done.
+fn Slow.tick(mut s: Slow, g: engine.Game) {
+    if s.now.rules.len() != g.systems.len() || s.now.version != g.version { s.now.rules = [0 for _ in g.systems] }
+    s.now.version = g.version
+    for i in 0..g.systems.len() { s.now.rules[i] += g.systems[i].took_ns }
+    if !s.names.any({ n => n.0 == g.version }) { s.names.push((g.version, [x.name.clone() for x in g.systems])) }
+}
+
+/// The frame is on the screen. Gives the late one, once enough came after it.
+fn Slow.frame(mut s: Slow, worked: u64, things: u64) -> Option<Went> {
+    let end = s.now.shown
+    s.now.worked = worked - std.num.min(s.worked, worked)
+    s.now.things = things
+    s.worked = worked
+    let went = std.mem.replace(mut s.now, Went { start: end })
+    s.count += 1
+    // The first second has a window that opens, and pictures that are read.
+    let is_late = end - went.start > LATE_NS && !went.hidden && s.count > 60
+    let is_time = s.saved == 0 || end - s.last > APART_NS
+    if s.late is .Some(l) { s.late = .Some((l.0.clone(), l.1 + 1)) } else if is_late && is_time && s.saved < FILES && s.to != "" { s.late = .Some((went.clone(), 0)) }
+    if s.frames.len() < KEPT { s.frames.push(move went) } else {
+        s.frames[s.next] = move went
+        s.next = (s.next + 1) % KEPT
+    }
+    let .Some((late, after)) = s.late.clone() else { return .None }
+    if after < AFTER { return .None }
+    s.late = .None
+    s.saved += 1
+    s.last = end
+    .Some(late)
+}
+
+fn part(from: u64, to: u64) -> u64 { to - std.num.min(from, to) }
+
+/// The late frame in a line: how long it was, and where the time went.
+fn Slow.told(s: Slow, w: Went) -> str {
+    let slowest = ""
+    let most: u64 = 0
+    for n in s.names { if n.0 == w.version { for i in 0..std.num.min(n.1.len(), w.rules.len()) { if w.rules[i] > most {
+        most = w.rules[i]
+        slowest = " (${n.1[i]} ${ms(most / 1000)})"
+    } } } }
+    let rules = part(w.asked, w.ticked)
+    let other = part(w.waited, w.asked) + part(w.ticked, w.sounded)
+    let all = part(w.start, w.shown)
+    let idle = if w.worked * 2 < all { ", so most of the time it waited" } else { "" }
+    "a frame took ${ms(all / 1000)} ms: rules ${ms(rules / 1000)}$slowest, drawing ${ms(part(w.sounded, w.drawn) / 1000)}, the screen ${ms(part(w.drawn, w.shown) / 1000)}, waiting for the next tick ${ms(part(w.start, w.waited) / 1000)}, the rest ${ms(other / 1000)}. The processor worked ${ms(w.worked / 1000)} ms for the game$idle"
+}
+
+/// The frames that are kept, for a program that shows them as a timeline. Times in it are in thousandths of a millisecond.
+fn Slow.trace(s: Slow) -> str {
+    let out: Vec<str> = ["{\"name\":\"process_name\",\"ph\":\"M\",\"pid\":1,\"args\":{\"name\":\"game\"}}", "{\"name\":\"thread_name\",\"ph\":\"M\",\"pid\":1,\"tid\":1,\"args\":{\"name\":\"frames\"}}"]
+    let version: Option<u64> = .None
+    let first = if s.frames.is_empty() { 0 } else { s.frames[s.next % s.frames.len()].start }
+    for k in 0..s.frames.len() {
+        let w = s.frames[(s.next + k) % s.frames.len()]
+        // The first one has no ticks before it.
+        if w.waited == 0 { continue }
+        let all = part(w.start, w.shown)
+        out.push(span(if w.hidden { "hidden" } else if all > LATE_NS { "late frame" } else { "frame" }, first, w.start, all))
+        for (name, from, to) in [("wait", w.start, w.waited), ("keys, mouse and new rules", w.waited, w.asked), ("rules", w.asked, w.ticked), ("sounds", w.ticked, w.sounded), ("drawing", w.sounded, w.drawn), ("screen", w.drawn, w.shown)] {
+            if part(from, to) >= 20_000 { out.push(span(name, first, from, part(from, to))) }
+        }
+        let at = w.asked
+        for n in s.names { if n.0 == w.version { for i in 0..std.num.min(n.1.len(), w.rules.len()) {
+            if w.rules[i] >= 20_000 { out.push(span(n.1[i], first, at, w.rules[i])) }
+            at += w.rules[i]
+        } } }
+        out.push("{\"name\":\"things\",\"ph\":\"C\",\"pid\":1,\"ts\":${us(part(first, w.shown))},\"args\":{\"things\":${w.things}}}")
+        out.push("{\"name\":\"processor, ms a frame\",\"ph\":\"C\",\"pid\":1,\"ts\":${us(part(first, w.shown))},\"args\":{\"ms\":${us(w.worked / 1000)}}}")
+        if version is .Some(v) && v != w.version { out.push("{\"name\":\"new rules\",\"ph\":\"i\",\"s\":\"g\",\"pid\":1,\"tid\":1,\"ts\":${us(part(first, w.asked))}}") }
+        version = .Some(w.version)
+    }
+    "{\"displayTimeUnit\":\"ms\",\"traceEvents\":[\n${std.text.join(out, ",\n")}\n]}\n"
+}
+
+fn span(name: str, first: u64, from: u64, took: u64) -> str { "{\"name\":\"$name\",\"ph\":\"X\",\"pid\":1,\"tid\":1,\"ts\":${us(part(first, from))},\"dur\":${us(took)}}" }
+
+/// Billionths as thousandths, with three digits after the point.
+fn us(ns: u64) -> str {
+    let rest = "${ns % 1000}"
+    while rest.len() < 3 { rest = "0$rest" }
+    "${ns / 1000}.$rest"
+}
+
+/// Save it all, and tell of it.
+fn Slow.save(mut s: Slow, w: Went, mut g: engine.Game) needs { std.sys.Fs, std.sys.Clock } {
+    let when = std.text.replace(std.time.format_rfc3339(std.sys.Clock.wall())[..19].clone(), ":", "-")
+    let path = "${s.to}/$when.json"
+    let _ = try std.sys.Fs.make_dir_all(s.to)
+    let where = if (try std.sys.write_text(path, s.trace())).is_ok() { "The last seconds are in $path, for ui.perfetto.dev" } else { "$path can't be written" }
+    g.note("${s.told(w)}. $where")
+}

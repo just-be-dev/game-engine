@@ -21,7 +21,7 @@ The first time takes a few minutes. Then you're playing Swarm: they come after y
 While you play, open `games/swarm/rules.telos` in your editor, change something, and save:
 
 - In `chaser`, change `turn: 2.5` to `turn: 0.8`. The next ones can't turn as sharply, so you can trick them.
-- In `spread`, change both `0.8` to `8.0`. Now they push each other away.
+- In `makes_room`, change `0.8` to `8.0`. Now they push each other away.
 - In `steer`, change `p.speed` to `p.speed * 2.0`. You're twice as fast at once.
 
 Break it on purpose too. You'll see the error in the window, and the game keeps running on the old rules.
@@ -50,7 +50,7 @@ On Linux, it takes the development packages of X11 and ALSA to build, and Vulkan
 - You lose if the murk gets to your storehouse.
 - Space pauses, F is fast, and Esc or a right click empties your hand. It also stops while you can't see the window.
 
-Its rules are in `games/glow/rules.telos`, with every good, every building and what murk does. Make the carriers faster in `trudge`, or have murk spread faster in `seep`, while they walk.
+Its rules are in `games/glow/rules.telos`, with every good, every building and what murk does. Press Tab for sliders that make the carriers faster, or have murk spread faster, while they walk.
 
 `mise run balance` lets a program play it in four ways. Magic in the right places takes 250 seconds, no magic 316, and magic everywhere loses after 115.
 
@@ -80,6 +80,54 @@ pub fn drift(p: Position, v: Velocity, dt: Float) -> Position {
 - A `pub` function that takes no components makes something new, like `chaser` in Swarm.
 
 The script never gets a handle to the arrays. It takes values and gives values, so there's nothing to go stale when the code changes.
+
+## Sliders
+
+Give a number a name, and press Tab in the game to get a slider for it:
+
+```telos
+/// How many cells a carrier walks in a second.
+fn carrier_pace() -> Float { 3.0 }
+```
+
+![The settlement with a panel of nine sliders. The carriers' pace is moved from 3.0 to 4.9](images/sliders.png)
+
+When you drag it, the new number goes into `rules.telos`, and the game picks it up from there. So there's nothing to save or copy over when you find a number you like, and `git diff` shows what you changed. It takes about a third of a second to land. A right click puts a number back to what it was when you started the game.
+
+Any function that takes nothing and only has an `Int` or a `Float` in it gets a slider, up to twice what it is. If your editor has the file open with changes you haven't saved, save them first.
+
+## Play tests
+
+A play test is a script that plays your game like a person would. It clicks, presses keys, waits, and says what it should see:
+
+```telos
+import std/string
+import player {Player, wait_until}
+
+pub fn a_mine_needs_rock() -> () requires Player {
+    Player.Button("mine")
+    Player.Click(168.0, 200.0)
+    Player.Check(string.contains(Player.Hint, "this ground"), "it says why")
+    Player.Picture("no mine here")
+}
+```
+
+`mise run playtest` runs the ones in `games/glow/tests` and `games/swarm/tests`, and `games/playtest.sh --watch` shows them in a window at normal speed. Without the window they run as fast as they can, so a minute of the settlement takes two or three seconds.
+
+- Each `pub` function that takes nothing and requires `Player` is a test, and gets a new game.
+- `Click`, `RightClick`, `Point`, `Button`, `Key`, `Hold` and `Wait` do things. `Says`, `Hint`, `Count`, `Number` and `Heard` look at the game. `Picture` saves a PNG in `out/playtest`. They're all in [playtest.blood](window/playtest.blood).
+- If a test fails, you get why, what the game said right then, what's in it, and a picture.
+- The game only moves while the script waits, so a test always goes the same way.
+
+## When it stutters
+
+The engine always remembers the last ten seconds. If a frame comes more than 50 ms after the one before, the terminal says where the time went:
+
+```
+4 s: a frame took 253.7 ms: rules 236.7 (heavy 236.7), drawing 0.0, the screen 1.9, waiting for the next tick 14.8, the rest 0.0. The processor worked 243.3 ms for the game. The last seconds are in out/slow/2026-12-29T22-39-24.json, for ui.perfetto.dev
+```
+
+Open that file at [ui.perfetto.dev](https://ui.perfetto.dev) or `chrome://tracing` to see every frame and every rule on a timeline. If the processor hardly worked, it wasn't the game: your computer was busy with something else, or waited for the screen. It saves five of these at most each time you play, 30 seconds apart.
 
 ## Making things, removing them, and touching
 

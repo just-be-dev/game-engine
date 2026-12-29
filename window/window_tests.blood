@@ -232,3 +232,29 @@ test "what a slider is moved to is in the rules, and its author's other changes 
         std.sys.Fs.remove(path)?
     }
 }
+
+/// A frame that takes `ms`, most of it for the only rule.
+fn some_frame(mut s: Slow, ms: u64, hidden: bool) -> Option<Went> {
+    let at = s.now.start
+    s.now = Went { start: at, waited: at + 1_000_000, asked: at + 1_100_000, ticked: at + (ms - 2) * 1_000_000, sounded: at + (ms - 2) * 1_000_000, drawn: at + (ms - 1) * 1_000_000, shown: at + ms * 1_000_000, rules: [(ms - 4) * 1_000_000], hidden }
+    s.frame(s.worked + (ms - 2) * 1_000_000, 7)
+}
+
+test "a late frame is told of a second later, with the rule that took so long" {
+    let s = Slow.of(0, 0)
+    s.names.push((0, ["steer"]))
+    for _ in 0..700 { assert some_frame(mut s, 16, false) is .None }
+    assert s.frames.len() == KEPT
+    // Nobody saw this one.
+    assert some_frame(mut s, 900, true) is .None
+    for _ in 0..100 { assert some_frame(mut s, 16, false) is .None }
+    assert some_frame(mut s, 80, false) is .None
+    let told = ""
+    for _ in 0..AFTER { if some_frame(mut s, 16, false) is .Some(w) { told = s.told(w) } }
+    assert told == "a frame took 80.0 ms: rules 76.9 (steer 76.0), drawing 1.0, the screen 1.0, waiting for the next tick 1.0, the rest 0.1. The processor worked 78.0 ms for the game"
+    // The next is too soon.
+    let _ = some_frame(mut s, 80, false)
+    for _ in 0..2 * AFTER { assert some_frame(mut s, 16, false) is .None }
+    let trace = s.trace()
+    assert std.text.split(trace, "late frame").len() == 3 && std.text.split(trace, "\"hidden\"").len() == 2
+}

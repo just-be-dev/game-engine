@@ -171,22 +171,32 @@ pub fn play(mut g: engine.Game, path: str, move saves: bound.Saves<columns.Scrip
     let start = std.perf.now_ns()
     let c = Count { since: start, last: start, longest: (0, 0, 0, 0) }
     let steps = Steps { last: start }
+    let slow = Slow.of(start, sdl.Host.worked())
     saves.beside { mut saves =>
         let ticking: u64 = 0
         loop {
             let before = std.perf.now_ns()
+            slow.now.sounded = before
             shelf.look(mut g)
             frame.paint(mut g, now, look, shelf)
-            let drawing = std.perf.now_ns() - before
+            slow.now.drawn = std.perf.now_ns()
+            let drawing = slow.now.drawn - before
             // This waits for the screen, unless the window can't be seen.
             let _ = frame.show(false)
             let after = std.perf.now_ns()
+            slow.now.shown = after
+            if slow.frame(sdl.Host.worked(), g.world.len()) is .Some(late) {
+                slow.save(late, mut g)
+                // That took a moment, too.
+                slow.now.hidden = true
+            }
             if c.frame(after, g.took_ns, ticking, drawing, after - before - drawing) is .Some(x) { now.numbers = x }
             let ticks = steps.due(std.perf.now_ns())
             while ticks == 0 {
                 sdl.Host.wait(steps.wait())
                 ticks = steps.due(std.perf.now_ns())
             }
+            slow.now.waited = std.perf.now_ns()
             now.mouse.look(look.world)
             if !now.keys.look() { break }
             now.sliders.turn(mut now.keys, mut now.mouse, g.version, look.world)
@@ -195,10 +205,16 @@ pub fn play(mut g: engine.Game, path: str, move saves: bound.Saves<columns.Scrip
             now.mouse.settle()
             g.take(mut saves)
             ticking = 0
-            for _ in 0..if now.paused || !sdl.Host.seen() { 0 } else { worth(ticks * now.speed, g.took_ns) } {
+            let seen = sdl.Host.seen()
+            slow.now.hidden = slow.now.hidden || !seen
+            slow.now.asked = std.perf.now_ns()
+            slow.now.version = g.version
+            for _ in 0..if now.paused || !seen { 0 } else { worth(ticks * now.speed, g.took_ns) } {
                 g.tick()
                 ticking += g.took_ns
+                slow.tick(g)
             }
+            slow.now.ticked = std.perf.now_ns()
             shelf.play(mut g)
         }
     }

@@ -59,4 +59,6 @@ pub extern service Host {
     /// Wait for so many billionths of a second, as exactly as this computer can.
     fn wait(ns: u64) = "host_wait"
     fn seen() -> bool = "host_seen"
+    /// What the cores have worked for this program since it started, in billionths of a second.
+    fn worked() -> u64 = "host_worked"
 }

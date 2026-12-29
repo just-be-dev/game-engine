@@ -3,6 +3,7 @@
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_main.h>
 #include <stddef.h>
+#include <time.h>
 #ifdef __APPLE__
 #include <CoreGraphics/CoreGraphics.h>
 #include <objc/message.h>
@@ -459,6 +460,8 @@ void host_play(int32_t sound, float volume, float pitch) {
 }
 
 void host_wait(uint64_t ns) { SDL_DelayPrecise(ns); }
+
+uint64_t host_worked(void) { return (uint64_t)((double)clock() / CLOCKS_PER_SEC * 1e9); }
 
 bool host_seen(void) {
 #ifdef __APPLE__
