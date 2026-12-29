@@ -157,6 +157,8 @@ fn Shelf.play(mut s: Shelf, mut g: engine.Game) needs { sdl.Host } {
 
 /// Play in a window until it's closed, or `turn` gives false. `turn` is called before the ticks of a frame.
 ///
+/// The game stops while the window can't be seen, and goes on from there.
+///
 /// The script is watched as in `engine.play`: what is saved is in the next frame.
 pub fn play(mut g: engine.Game, path: str, move files: watch.Files, look: Look, turn: |mut engine.Game, mut Now| -> bool) needs { std.sys.Fs, std.sys.Clock, std.tasks.Tasks, rt.Code, sdl.Host } fails { NoWindow } {
     let _ = open((std.f32.max(look.world.0 * 2.0, 320.0), std.f32.max(look.world.1 * 2.0, 240.0)), look.title, true)?
@@ -192,7 +194,7 @@ pub fn play(mut g: engine.Game, path: str, move files: watch.Files, look: Look, 
             now.mouse.settle()
             g.take(saves)
             ticking = 0
-            for _ in 0..if now.paused { 0 } else { worth(ticks * now.speed, g.took_ns) } {
+            for _ in 0..if now.paused || !sdl.Host.seen() { 0 } else { worth(ticks * now.speed, g.took_ns) } {
                 g.tick()
                 ticking += g.took_ns
             }
