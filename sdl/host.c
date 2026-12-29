@@ -459,6 +459,8 @@ void host_play(int32_t sound, float volume, float pitch) {
 
 void host_wait(uint64_t ns) { SDL_DelayPrecise(ns); }
 
+bool host_seen(void) { return host.window && !(SDL_GetWindowFlags(host.window) & (SDL_WINDOW_HIDDEN | SDL_WINDOW_MINIMIZED | SDL_WINDOW_OCCLUDED)); }
+
 uint32_t host_mouse(float at[2]) {
     SDL_GetMouseState(&at[0], &at[1]);
     return host.clicked;

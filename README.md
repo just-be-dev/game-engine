@@ -48,7 +48,7 @@ On Linux, it takes the development packages of X11 and ALSA to build, and Vulkan
 - Click a building to kindle it. It works three times as fast on the glow of the land, and a kindled mine needs no food. Click again to put it out.
 - Every third piece of kindled work leaves a jar of murk. It goes to a washhouse over the same roads. If five pile up, one bursts, and the land there turns purple.
 - You lose if the murk gets to your storehouse.
-- Space pauses, F is fast, and Esc or a right click empties your hand.
+- Space pauses, F is fast, and Esc or a right click empties your hand. It also stops while you can't see the window.
 
 Its rules are in `games/glow/rules.telos`, with every good, every building and what murk does. Make the carriers faster in `trudge`, or have murk spread faster in `seep`, while they walk.
 

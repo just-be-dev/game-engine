@@ -58,4 +58,5 @@ pub extern service Host {
     fn play(sound: i32, volume: f32, pitch: f32) = "host_play"
     /// Wait for so many billionths of a second, as exactly as this computer can.
     fn wait(ns: u64) = "host_wait"
+    fn seen() -> bool = "host_seen"
 }
