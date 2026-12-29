@@ -50,10 +50,6 @@ jobs:
           path: sdl/lib
           key: sdl-${{ matrix.os }}-${{ hashFiles('sdl/build.sh', 'sdl/config/*', '.gitmodules') }}
       - run: sdl/build.sh && blood pkg fetch && mkdir -p out && blood build town.main -o out/town && blood build demo.main -o out/demo
-      - name: Build the demo that ran last evening, with the old window
-        run: |
-          git worktree add -q ../old 70c16ef
-          cd ../old && git submodule update --init -q && blood pkg fetch && mkdir -p out && blood build demo.main -o out/demo
       - name: Hide the windows
         run: |
           cp -R games/glow out/long
@@ -70,9 +66,3 @@ jobs:
           kill $pid; sed "s/^/$name: /" out/$name.log | cut -c1-190
           EOF
           bash out/hide.sh new out/town --numbers --plan games/glow/plans/some.txt out/long
-          bash out/hide.sh demo out/demo demo/rules.telos 30000
-          bash out/hide.sh old ../old/out/demo demo/rules.telos 30000
-      - name: Play for 12 minutes, 4 times as fast
-        run: |
-          (for i in $(seq 1 24); do sleep 30; echo "MEMORY $((i * 30)) $(ps -o rss= -p $(pgrep -f 'out/town --speed'))"; done) &
-          out/town --speed 4 --numbers --plan games/glow/plans/some.txt out/long 2880 2>&1 | awk '/^[0-9]+ s:/ { if ($1 % 60 == 1 || $4 < 50) print; next } { print }'
