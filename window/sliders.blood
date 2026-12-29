@@ -1,0 +1,246 @@
+/// The numbers of the rules, to be changed while the game goes on.
+///
+/// `fn pace() -> Float { 3.0 }` in the rules is a number with a name, and Tab shows a slider for each of these. What it's moved to is
+/// written into the rules at once, so the game goes on with it, and it stays there. The comment above it says what it's for.
+namespace window
+
+const TAB: u32 = 43
+
+pub struct Sliders {
+    /// The rules. Without them there are no sliders.
+    path: str = ""
+    open: bool = false
+    all: Vec<Slider> = []
+    /// The rules that these are of.
+    version: Option<u64> = .None
+    /// The one under the mouse, and the one that it holds.
+    over: Option<u64> = .None
+    held: Option<u64> = .None
+    /// When something was last written, and what is still to be.
+    wrote: u64 = 0
+    waits: Option<(str, str)> = .None
+    /// Why it couldn't be.
+    wrong: str = ""
+}
+
+struct Slider {
+    name: str
+    about: str
+    /// It's an Int.
+    whole: bool
+    now: f64
+    /// What it was when the game started, and what the slider goes to.
+    first: f64
+    most: f64
+    /// After the point.
+    digits: u64
+}
+
+/// A number with a name in the text of some rules, from `from` to `to`.
+struct Named { name: str, about: str, whole: bool, from: u64, to: u64, value: f64 }
+
+/// Those in `text`, in its order.
+fn named(text: str) -> Vec<Named> {
+    let out: Vec<Named> = []
+    let about: Vec<str> = []
+    let at: u64 = 0
+    for line in std.text.split(text, "\n") {
+        let start = at
+        at += line.len() + 1
+        if line.starts_with("///") {
+            about.push(std.text.trim(line[3..]))
+            continue
+        }
+        let i = start
+        let _ = skip(text, mut i, "pub ")
+        if skip(text, mut i, "fn ") {
+            let from = i
+            while i < text.len() && in_name(text.byte(i)) { i += 1 }
+            let name = text[from..i].clone()
+            if skip(text, mut i, "()") && skip(text, mut i, "->") {
+                let whole = skip(text, mut i, "Int")
+                if (whole || skip(text, mut i, "Float")) && skip(text, mut i, "{") {
+                    let from = i
+                    while i < text.len() && in_number(text.byte(i)) { i += 1 }
+                    let to = i
+                    let _ = skip(text, mut i, "")
+                    let read = try std.num.parse_f64(std.text.replace(text[from..to].clone(), "_", ""))
+                    if skip(text, mut i, "}") && read is .Ok(value) {
+                        out.push(Named { name: move name, about: std.text.join(about, " "), whole, from, to, value })
+                    }
+                }
+            }
+        }
+        about.clear()
+    }
+    out
+}
+
+/// Go past `what` and the space after it, if it's there.
+fn skip(text: str, mut i: u64, what: str) -> bool {
+    if i + what.len() > text.len() || text[i..i + what.len()] != what { return false }
+    i += what.len()
+    while i < text.len() && (text.byte(i) == 32 || text.byte(i) == 10) { i += 1 }
+    true
+}
+
+fn in_name(c: u8) -> bool { c >= 97 && c <= 122 || c >= 48 && c <= 57 || c == 95 }
+fn in_number(c: u8) -> bool { c >= 48 && c <= 57 || c == 46 || c == 45 || c == 95 }
+
+/// How many digits after the point a slider up to `most` has, for fifty steps at least.
+fn digits_for(most: f64) -> u64 {
+    let n: u64 = 1
+    let step: f64 = 0.1
+    while step * 50.0 > most.abs() * 1.0001 && n < 9 {
+        step /= 10.0
+        n += 1
+    }
+    n
+}
+
+/// `x` as the rules have it, with so many digits after the point, but no zeros at the end.
+fn written_as(x: f64, digits: u64) -> str {
+    let large: f64 = 1.0
+    for _ in 0..digits { large *= 10.0 }
+    let n = (x.abs() * large + 0.5).to_u64()
+    let text = "$n"
+    while text.len() <= digits { text = "0$text" }
+    let sign = if x < 0.0 && n > 0 { "-" } else { "" }
+    if digits == 0 { return "$sign$text" }
+    let before = text[..text.len() - digits].clone()
+    let after = text[text.len() - digits..].clone()
+    while after.len() > 1 && after.ends_with("0") { after = after[..after.len() - 1].clone() }
+    "$sign$before.$after"
+}
+
+/// Have the numbers of the rules as they are in the file.
+fn Sliders.read(mut s: Sliders) needs { std.sys.Fs } {
+    let text = std.sys.Fs.read_text(s.path) catch { _ => return }
+    let all: Vec<Slider> = []
+    for n in named(text) {
+        let first = n.value
+        let most = if n.value == 0.0 { if n.whole { 10.0 } else { 1.0 } } else { n.value * 2.0 }
+        for old in s.all { if old.name == n.name {
+            first = old.first
+            most = old.most
+        } }
+        // Someone has written a number that the slider doesn't go to.
+        if n.value / most > 1.0 || n.value / most < 0.0 { most = n.value * 2.0 }
+        let long = n.to - n.from
+        let digits = if n.whole { 0 } else { std.num.max(digits_for(most), long - 1 - (text[n.from..n.to].find(".") ?? long - 1)) }
+        all.push(Slider { name: n.name.clone(), about: n.about.clone(), whole: n.whole, now: n.value, first, most, digits })
+    }
+    s.all = move all
+}
+
+/// How long the file has to rest between two changes, or the game would never take one while the mouse moves.
+const REST_NS: u64 = 250_000_000
+
+/// Write what waits into the rules, if it's time.
+fn Sliders.write(mut s: Sliders) needs { std.sys.Fs, std.sys.Clock } {
+    let .Some((name, value)) = s.waits.clone() else { return }
+    let now = std.perf.now_ns()
+    if now - s.wrote < REST_NS { return }
+    s.waits = .None
+    s.wrote = now
+    s.wrong = ""
+    // Its author may have changed it as well.
+    let text = std.sys.Fs.read_text(s.path) catch { _ => {
+        s.wrong = "the rules can't be read"
+        return
+    } }
+    for n in named(text) { if n.name == name && text[n.from..n.to] != value {
+        std.sys.write_text(s.path, "${text[..n.from]}$value${text[n.to..]}") catch { _ => s.wrong = "the rules can't be written" }
+    } }
+}
+
+const WIDE: f32 = 264.0
+const ROW: f32 = 26.0
+const EDGE: f32 = 10.0
+
+/// The corner of the first slider.
+fn panel(wide: f32) -> (f32, f32) { (wide - WIDE - EDGE, EDGE + 24.0) }
+
+/// Do what the player does with the sliders. The game doesn't get to see the mouse then.
+fn Sliders.turn(mut s: Sliders, mut k: Keys, mut m: Mouse, version: u64, world: (f32, f32)) needs { std.sys.Fs, std.sys.Clock } {
+    if s.path == "" { return }
+    if k.pressed(TAB) { s.open = !s.open }
+    // What is held is ahead of the file.
+    if s.open && s.held.is_none() && s.waits.is_none() && s.version != .Some(version) {
+        s.read()
+        s.version = .Some(version)
+    }
+    s.over = .None
+    if s.open {
+        let (left, top) = panel(m.wide)
+        let (x, y) = (m.at_x - left, m.at_y - top)
+        let there = x >= 0.0 && x < WIDE && y >= -24.0 && y < s.all.len().to_f32() * ROW + 30.0
+        if there && y >= 0.0 && y < s.all.len().to_f32() * ROW { s.over = .Some((y / ROW).to_u64()) }
+        if m.left { s.held = s.over }
+        let held = s.held.is_some()
+        if s.held is .Some(i) && i < s.all.len() {
+            let part = std.f32.max(std.f32.min((x - 8.0) / (WIDE - 16.0), 1.0), 0.0)
+            s.set(i, s.all[i].most * part.to_f64())
+            if !m.holds { s.held = .None }
+        } else if m.right && s.over is .Some(i) { s.set(i, s.all[i].first) }
+        if there || held {
+            m.left = false
+            m.right = false
+            m.at_x = -1.0
+            m.at_y = -1.0
+            m.find(world)
+        }
+    } else { s.held = .None }
+    s.write()
+}
+
+fn Sliders.set(mut s: Sliders, i: u64, to: f64) {
+    let text = written_as(to, s.all[i].digits)
+    let to = std.num.parse_f64(text) ?? to
+    if to == s.all[i].now { return }
+    s.all[i].now = to
+    s.waits = .Some((s.all[i].name.clone(), text))
+}
+
+fn Sliders.near(s: Sliders) -> Option<u64> {
+    let .Some(i) = if s.held.is_some() { s.held } else { s.over } else { return .None }
+    if i < s.all.len() { .Some(i) } else { .None }
+}
+
+fn Frame.sliders(mut f: Frame, s: Sliders, width: f32, letters: i32) {
+    if !s.open { return }
+    let (left, top) = panel(width)
+    let end = top + s.all.len().to_f32() * ROW
+    let about = if s.wrong != "" { s.wrong.clone() } else if s.all.is_empty() { "No number has a name yet. fn pace() -> Float { 3.0 } has." } else if s.near() is .Some(i) { s.all[i].about.clone() } else { "Right click to go back to what it was." }
+    let lines = wrapped(about, 31)
+    f.box(left, top - 24.0, WIDE, end - top + 36.0 + lines.len().to_f32() * 12.0, Color { red: 12, green: 13, blue: 20, alpha: 235 })
+    f.text(std.path.file_name(s.path) ?? s.path, left + 8.0, top - 16.0, 8.0, WHITE, letters)
+    f.text("Tab", left + WIDE - 32.0, top - 16.0, 8.0, SOFT, letters)
+    for i in 0..s.all.len() {
+        let one = s.all[i]
+        let y = top + i.to_f32() * ROW
+        let near = s.near() == .Some(i)
+        let value = written_as(one.now, one.digits)
+        f.text(std.text.replace(one.name, "_", " "), left + 8.0, y + 2.0, 8.0, if near { WHITE } else { PLAIN }, letters)
+        f.text(value, left + WIDE - 8.0 - value.len().to_f32() * 8.0, y + 2.0, 8.0, if one.now == one.first { SOFT } else { WHITE }, letters)
+        let long = WIDE - 16.0
+        f.box(left + 8.0, y + 14.0, long, 5.0, LOW)
+        f.box(left + 8.0, y + 14.0, long * (one.now / one.most).to_f32(), 5.0, if near { WHITE } else { BAR })
+        f.box(left + 8.0 + long * (one.first / one.most).to_f32() - 1.0, y + 12.0, 2.0, 9.0, SOFT)
+    }
+    for i in 0..lines.len() { f.text(lines[i], left + 8.0, end + 6.0 + i.to_f32() * 12.0, 8.0, SOFT, letters) }
+}
+
+const BAR: Color = Color { red: 130, green: 124, blue: 210 }
+
+/// Lines of no more than `most` letters, unless a word is longer.
+fn wrapped(text: str, most: u64) -> Vec<str> {
+    let out: Vec<str> = []
+    let line = ""
+    for word in std.text.split(text, " ") {
+        if line != "" && line.len() + 1 + word.len() > most { out.push(std.mem.take(mut line)) }
+        line = if line == "" { word.clone() } else { "$line $word" }
+    }
+    out.push(line)
+    out
+}

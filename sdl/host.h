@@ -37,7 +37,7 @@ bool host_look(void);
 // The next key that went down since the last look but one, or 0. A key is its place on the keyboard, as in SDL_scancode.h.
 uint32_t host_pressed(void);
 bool host_held(uint32_t key);
-// Where the mouse is in the window, and which buttons went down since the last look but one: 1 for the left one, 2 for the right.
+// Where the mouse is in the window, and which buttons went down since the last look but one: 1 for the left one, 2 for the right. 4 if the left one is down now.
 uint32_t host_mouse(float at[2]);
 // The first gamepad's left stick and the buttons that are down, by SDL_GamepadButton. False if there is none.
 bool host_pad(float stick[2], uint32_t *buttons);

@@ -173,3 +173,62 @@ fn bright(top: u32, bottom: u32) -> u64 needs { sdl.Host } {
     for x in 10u32..200u32 { for y in top..bottom { if red(x, y) > 200 { n += 1 } } }
     n
 }
+
+const NUMBERS: str = "import std/float
+
+/// How fast it goes,
+/// in steps a second.
+fn pace() -> Float { 3.0 }
+
+pub fn most() -> Int {
+    12
+}
+
+/// Not only a number.
+fn sum() -> Float { 1.0 + 2.0 }
+fn made(x: Float) -> Float { x }
+fn low() -> Float { -0.003 }
+fn text() -> String { \"3\" }
+"
+
+test "a function that is only a number is one with a name" {
+    let all = named(NUMBERS)
+    assert [(n.name.clone(), n.value, n.whole) for n in all] == [("pace", 3.0, false), ("most", 12.0, true), ("low", -0.003, false)]
+    assert all[0].about == "How fast it goes, in steps a second." && all[1].about == "" && all[2].about == ""
+    assert NUMBERS[all[0].from..all[0].to] == "3.0" && NUMBERS[all[1].from..all[1].to] == "12"
+}
+
+test "a slider writes numbers as a person does" {
+    assert written_as(3.0, 2) == "3.0" && written_as(0.30000000000000004, 3) == "0.3" && written_as(-0.0125, 5) == "-0.0125"
+    assert written_as(12.4, 0) == "12" && written_as(-0.001, 2) == "0.0" && written_as(0.996, 2) == "1.0"
+    assert digits_for(6.0) == 1 && digits_for(0.006) == 4 && digits_for(100.0) == 1
+}
+
+test "what a slider is moved to is in the rules, and its author's other changes stay" {
+    provide { std.sys.MemFs, std.sys.Clock.Live } {
+        let path = "/rules.telos"
+        std.sys.write_text(path, NUMBERS)?
+        let world: (f32, f32) = (400.0, 300.0)
+        let (left, top) = panel(800.0)
+        let k = Keys { fresh: [TAB] }
+        // On the first slider, three quarters of the way.
+        let m = Mouse { wide: 800.0, high: 600.0, at_x: left + 8.0 + (WIDE - 16.0) * 0.75, at_y: top + 10.0, left: true, holds: true }
+        let s = Sliders { path: path.clone() }
+        s.turn(mut k, mut m, 0, world)
+        assert s.all[0].now == 4.5 && s.all[0].first == 3.0
+        // The game doesn't see the click.
+        assert !m.clicked() && m.x < 0.0
+        assert std.sys.Fs.read_text(path)? == std.text.replace(NUMBERS, "3.0 }", "4.5 }")
+        k.settle()
+        // Its author changes something else. The next one waits until the file has rested.
+        std.sys.write_text(path, std.text.replace(std.sys.Fs.read_text(path)?, "12", "14"))?
+        m = Mouse { wide: 800.0, high: 600.0, at_x: left + 8.0, at_y: top + 10.0, holds: true }
+        s.turn(mut k, mut m, 1, world)
+        assert s.waits is .Some(_)
+        s.wrote = 0
+        s.turn(mut k, mut m, 1, world)
+        let text = std.sys.Fs.read_text(path)?
+        assert named(text)[0].value == 0.0 && named(text)[1].value == 14.0
+        std.sys.Fs.remove(path)?
+    }
+}

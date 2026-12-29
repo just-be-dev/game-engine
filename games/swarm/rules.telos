@@ -56,6 +56,20 @@ pub fn spark(x: Float, y: Float, dx: Float, dy: Float) -> (Position, Velocity, A
     ({ x, y }, { x: dx, y: dy }, { left: 0.8 }, { size: 3.0, red: 0.5, green: 0.9, blue: 1.0 })
 }
 
+// Numbers to try. Press Tab in the game to change them there.
+
+/// How many ticks there are from one of the swarm to the next, at first. A second has 60.
+fn comes_every() -> Int { 45 }
+
+/// How fast the slowest of them are, at first.
+fn slowest() -> Float { 50.0 }
+
+/// How much faster those are who come a second later.
+fn gets_faster() -> Float { 0.5 }
+
+/// How hard they push each other away.
+fn makes_room() -> Float { 0.8 }
+
 /// The first thing that happens.
 pub fn begin(tick: Int) -> () requires World {
     match {
@@ -109,7 +123,7 @@ pub fn chase(p: Position, v: Velocity, c: Chaser, the: { p: Position, r: Round }
 
 /// They make room for each other, so the swarm spreads out.
 pub fn spread(p: Position, v: Velocity, c: Chaser, other: { p: Position, c: Chaser }) -> Velocity {
-    { x: v.x + (p.x - other.p.x) * 0.8, y: v.y + (p.y - other.p.y) * 0.8 }
+    { x: v.x + (p.x - other.p.x) * makes_room(), y: v.y + (p.y - other.p.y) * makes_room() }
 }
 
 pub fn drift(p: Position, v: Velocity, dt: Float) -> Position {
@@ -129,10 +143,10 @@ pub fn face(v: Velocity, t: Turn) -> Turn {
     }
 }
 
-/// Someone new comes in every 45 ticks, and a bit sooner with every second. A second has 60 ticks. They come from the side that the player
+/// Someone new comes in, and a bit sooner with every second. They come from the side that the player
 /// isn't on, and later ones are faster.
 pub fn more(the: { p: Position, r: Round }, tick: Int) -> () requires World {
-    let every = int.max(5, 45 - float.floor(the.r.time))
+    let every = int.max(5, comes_every() - float.floor(the.r.time))
     match {
         the.r.playing && int.mod_floor(tick, every) == 0 => {
             let chance = random(float.from(tick))
@@ -140,7 +154,7 @@ pub fn more(the: { p: Position, r: Round }, tick: Int) -> () requires World {
                 the.p.x < 200.0 => 410.0
                 _ => -10.0
             }
-            World.Chaser(x, chance * 300.0, 50.0 + 30.0 * random(chance) + the.r.time * 0.5)
+            World.Chaser(x, chance * 300.0, slowest() + 30.0 * random(chance) + the.r.time * gets_faster())
         }
         _ => ()
     }

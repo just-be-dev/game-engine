@@ -285,6 +285,35 @@ pub fn build(s: Site, i: In) -> (Site, In) {
     }
 }
 
+// Numbers to try. Press Tab in the game to change them there.
+
+/// How many cells a carrier walks in a second.
+fn carrier_pace() -> Float { 3.0 }
+
+/// How many times as fast a kindled building works.
+fn magic_pace() -> Float { 3.0 }
+
+/// How much glow a kindled building takes out of each cell around it, in a second.
+fn magic_uses() -> Float { 0.5 }
+
+/// How much murk each cell gets when a jar bursts.
+fn murk_of_a_burst() -> Float { 30.0 }
+
+/// How much glow each cell gets back for a jar that is washed.
+fn washing_gives() -> Float { 4.0 }
+
+/// How fast glow goes to where there is less.
+fn glow_spreads() -> Float { 0.1 }
+
+/// How fast murk does.
+fn murk_spreads() -> Float { 0.06 }
+
+/// How much of the murk is gone after a second.
+fn murk_fades() -> Float { 0.003 }
+
+/// The murk at the storehouse that loses the game. 100 is the most.
+fn lost_at() -> Float { 40.0 }
+
 pub fn burn(s: Site, k: Kindle, a: Around) -> Kindle {
     { ..k, burns: k.on && s.left == 0 && a.glow > 4.0 }
 }
@@ -307,7 +336,7 @@ pub fn work(s: Site, r: Recipe, i: In, o: Out, l: Work, k: Kindle, a: Around, dt
     // Nobody works in thick murk, but magic doesn't mind. Only you can put it out.
     let pace = match {
         s.left > 0 || r.seconds == 0.0 || room == false || (has || skips) == false => 0.0
-        k.burns => 3.0
+        k.burns => magic_pace()
         a.murk > 60.0 => 0.0
         _ => 1.0
     }
@@ -318,7 +347,7 @@ pub fn work(s: Site, r: Recipe, i: In, o: Out, l: Work, k: Kindle, a: Around, dt
     }
     let bursts = o.jar > 4
     let burst = match {
-        bursts => 30.0
+        bursts => murk_of_a_burst()
         _ => 0.0
     }
     let lost = match {
@@ -335,7 +364,7 @@ pub fn work(s: Site, r: Recipe, i: In, o: Out, l: Work, k: Kindle, a: Around, dt
             let washed = float.from(used.jar)
             let left = { log: i.log - used.log, board: i.board - used.board, food: i.food - used.food, ore: i.ore - used.ore, jar: i.jar - used.jar }
             let made = { log: o.log + g.log, board: o.board + g.board, food: o.food + g.food, ore: o.ore + g.ore, jar: o.jar + murky - lost }
-            (left, made, { part: 0.0, count: l.count + 1 }, { murk: burst - washed * 2.0, glow: washed * 4.0 })
+            (left, made, { part: 0.0, count: l.count + 1 }, { murk: burst - washed * 2.0, glow: washed * washing_gives() })
         }
     }
 }
@@ -366,7 +395,7 @@ pub fn sense(s: Site, a: Around, other: { g: Ground }) -> Around {
 /// A kindled building lives on the glow around it.
 pub fn give(g: Ground, other: { k: Kindle, s: Spill }, dt: Float) -> Ground {
     let taken = match {
-        other.k.burns => 0.5 * dt
+        other.k.burns => magic_uses() * dt
         _ => 0.0
     }
     { ..g, glow: float.clamp(g.glow - taken + other.s.glow, 0.0, 100.0), murk: float.clamp(g.murk + other.s.murk, 0.0, 100.0) }
@@ -374,18 +403,18 @@ pub fn give(g: Ground, other: { k: Kindle, s: Spill }, dt: Float) -> Ground {
 
 /// Glow and murk go to where there is less.
 pub fn seep(g: Ground, other: { g: Ground }, dt: Float) -> Ground {
-    { ..g, glow: g.glow + (other.g.glow - g.glow) * 0.10 * dt, murk: g.murk + (other.g.murk - g.murk) * 0.06 * dt }
+    { ..g, glow: g.glow + (other.g.glow - g.glow) * glow_spreads() * dt, murk: g.murk + (other.g.murk - g.murk) * murk_spreads() * dt }
 }
 
 /// Glow comes back, but not where there's murk. Murk fades very slowly.
 pub fn heal(g: Ground, dt: Float) -> Ground {
     let clear = float.max(0.0, 1.0 - g.murk / 40.0)
-    { ..g, glow: float.min(100.0, g.glow + g.spring * clear * dt), murk: g.murk * (1.0 - 0.003 * dt) }
+    { ..g, glow: float.min(100.0, g.glow + g.spring * clear * dt), murk: g.murk * (1.0 - murk_fades() * dt) }
 }
 
 /// Nobody walks fast through murk.
 pub fn trudge(c: Carrier, other: { g: Ground }) -> Carrier {
-    { pace: 3.0 * float.clamp(1.0 - other.g.murk / 90.0, 0.2, 1.0) }
+    { pace: carrier_pace() * float.clamp(1.0 - other.g.murk / 90.0, 0.2, 1.0) }
 }
 
 // How it ends.
@@ -409,7 +438,7 @@ pub fn win(r: Round, the: { h: Lighthouse, l: Work }) -> Round requires Sound {
 
 pub fn lose(r: Round, the: { h: Storehouse, a: Around }) -> Round requires Sound {
     match {
-        r.over == 0 && the.a.murk > 40.0 => {
+        r.over == 0 && the.a.murk > lost_at() => {
             Sound.Lost
             { ..r, over: 2 }
         }

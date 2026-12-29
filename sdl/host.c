@@ -469,6 +469,6 @@ bool host_seen(void) {
 }
 
 uint32_t host_mouse(float at[2]) {
-    SDL_GetMouseState(&at[0], &at[1]);
-    return host.clicked;
+    SDL_MouseButtonFlags down = SDL_GetMouseState(&at[0], &at[1]);
+    return host.clicked | (down & SDL_BUTTON_LMASK ? 4 : 0);
 }

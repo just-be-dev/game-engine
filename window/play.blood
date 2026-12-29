@@ -33,6 +33,7 @@ pub struct Now {
     pub paused: bool = false
     /// How many ticks there are for each one that is due.
     pub speed: u64 = 1
+    sliders: Sliders = Sliders {}
 }
 
 /// The second that is under way.
@@ -163,7 +164,7 @@ fn Shelf.play(mut s: Shelf, mut g: engine.Game) needs { sdl.Host } {
 pub fn play(mut g: engine.Game, path: str, move saves: bound.Saves<columns.Script>, look: Look, turn: |mut engine.Game, mut Now| -> bool) needs { std.sys.Fs, std.sys.Clock, std.tasks.Tasks, rt.Code, sdl.Host } fails { NoWindow } {
     let _ = open((std.f32.max(look.world.0 * 2.0, 320.0), std.f32.max(look.world.1 * 2.0, 240.0)), look.title, true)?
     let shelf = Shelf { folder: std.path.parent(path) ?? ".", letters: sdl.Host.letters() }
-    let now = Now {}
+    let now = Now { sliders: Sliders { path: path.clone() } }
     let frame = Frame {}
     // A Mac brings the window to the front here, which takes a moment.
     let _ = now.keys.look()
@@ -187,7 +188,9 @@ pub fn play(mut g: engine.Game, path: str, move saves: bound.Saves<columns.Scrip
                 ticks = steps.due(std.perf.now_ns())
             }
             now.mouse.look(look.world)
-            if !now.keys.look() || !turn(mut g, mut now) { break }
+            if !now.keys.look() { break }
+            now.sliders.turn(mut now.keys, mut now.mouse, g.version, look.world)
+            if !turn(mut g, mut now) { break }
             now.keys.settle()
             now.mouse.settle()
             g.take(mut saves)
@@ -254,6 +257,7 @@ fn Frame.paint(mut f: Frame, mut g: engine.Game, now: Now, look: Look, s: Shelf)
     let _ = f.lines(wrong, y, width, size, WRONG, s.letters)
     f.buttons(now.buttons, s, width, height)
     f.hint(now, width, height, s.letters)
+    f.sliders(now.sliders, width, s.letters)
 }
 
 /// Bring it to the window. With `finish`, or without a window, it's there to look at after this.
