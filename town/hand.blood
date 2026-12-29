@@ -121,7 +121,7 @@ fn Town.mark(t: Town, c: (u64, u64), color: window.Color) -> window.Mark {
 }
 
 /// What is to be known of the building here.
-fn Town.tell(t: Town, mut g: engine.Game, mut now: window.Now, c: (u64, u64)) {
+fn Town.tell(t: Town, mut g: engine.Game, mut now: window.Now, c: (u64, u64)) needs { rt.Code } {
     if t.building(c.0, c.1) is .Some(e) {
         now.marks.push(t.mark(c, HERE))
         now.hint = [t.kind_of(g, e)]

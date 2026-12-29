@@ -51,7 +51,7 @@ pub struct Game {
     /// What was asked to be heard, since the last `take_sounds`.
     heard: Vec<Heard> = []
     script: columns.Script
-    words: Words
+    words: Vec<Word>
     /// By the operations of the script.
     wishes: Vec<Wish>
     inputs: Vec<(str, columns.Value)>
@@ -79,17 +79,16 @@ pub struct Refused { pub why: str }
 pub struct NotMade { pub why: str }
 
 /// A game with an empty world. `inputs` are the values that a system can take beside its components, by name, such as `dt`.
-pub fn Game.new(move rules: Rules, move inputs: Vec<(str, columns.Value)>) -> Game fails { Refused } {
-    let Rules { script, words } = move rules
-    words.fit(script, inputs)?
-    let systems = systems_of(script, words, inputs)?
+pub fn Game.new(move script: columns.Script, move inputs: Vec<(str, columns.Value)>) -> Game fails { Refused } {
+    let words = words_of(script, inputs)?
+    let systems = systems_of(script, inputs)?
     let wishes = wishes_of(script)?
     let g = Game { world: World {}, systems: move systems, ticks: 0, notes: [], script: move script, words: move words, wishes: move wishes, inputs: move inputs }
     g.say_slow()
     g
 }
 
-fn systems_of(s: columns.Script, words: Words, inputs: Vec<(str, columns.Value)>) -> Vec<System> fails { Refused } {
+fn systems_of(s: columns.Script, inputs: Vec<(str, columns.Value)>) -> Vec<System> fails { Refused } {
     let out: Vec<System> = []
     for i in 0..s.functions.len() {
         let f = s.functions[i]
@@ -128,7 +127,7 @@ fn systems_of(s: columns.Script, words: Words, inputs: Vec<(str, columns.Value)>
         out.push(System { name: f.name.clone(), paused: "", function: i, needs: move needs, others: move others, the: move the, once, inputs: move taken })
     }
     // A system that silently never runs would be hard to find.
-    for x in s.others { if x.public && !words.has(x.name) { fail Refused { why: "${x.name} is `pub`, and can't be a system: ${x.why}" } } }
+    for x in s.others { if x.public && !s.readers.any({ r => is_word(r) && r.name == x.name }) { fail Refused { why: "${x.name} is `pub`, and can't be a system: ${x.why}" } } }
     out
 }
 
@@ -199,7 +198,14 @@ pub fn Game.trouble(g: Game) -> Vec<str> {
     let out: Vec<str> = []
     if g.broken != "" { out.push("the old rules go on: ${g.broken}") }
     for s in g.systems { if s.paused != "" { out.push("${s.name} is paused: ${s.paused}") } }
-    for w in g.words.all { if w.paused != "" { out.push("${w.name} is paused: ${w.paused}") } }
+    for w in g.words { if w.paused != "" { out.push("${w.name} is paused: ${w.paused}") } }
+    out
+}
+
+/// What the inputs of these names are.
+fn Game.values_of(g: Game, names: Vec<str>) -> Vec<columns.Value> {
+    let out: Vec<columns.Value> = []
+    for name in names { for x in g.inputs { if x.0 == name { out.push(x.1) } } }
     out
 }
 

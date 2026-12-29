@@ -24,7 +24,7 @@ fn go_on(mut g: engine.Game, most: u64) -> u64 needs { rt.Code, std.tasks.Tasks 
 
 test "swarm: a round starts, the swarm grows and gets you, and another one starts afresh" {
     provide { std.sys.SystemFs, std.tasks.PoolTasks, rt.Code.None } {
-        let g = open(SWARM, mut watch.Files.new())?
+        let g = open(SWARM)?.0
         assert g.take_notes() == []
         g.tick()
         assert g.world.len() == 1 && g.say()[1].1.starts_with("SWARM\n")
@@ -48,7 +48,7 @@ test "swarm: a round starts, the swarm grows and gets you, and another one start
 
 test "swarm: everything in it runs over the columns, and nothing goes wrong in a crowd" {
     provide { std.sys.SystemFs, std.tasks.PoolTasks, rt.Code.None } {
-        let g = open(SWARM, mut watch.Files.new())?
+        let g = open(SWARM)?.0
         g.tick()
         for i in 0..2000 { let _ = g.spawn("chaser", [.Float((i % 50).to_f64() * 8.0), .Float((i / 50).to_f64() * 7.5), .Float(60.0)])? }
         for i in 0..120 {

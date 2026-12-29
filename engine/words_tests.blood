@@ -149,7 +149,7 @@ test "what doesn't fit is refused by name" {
     provide { std.tasks.PoolTasks } {
         assert refusal("type A = { n: Int }\neffect Sound = | Pop(size: Float) -> ()\npub fn f(a: A) -> () requires Sound { Sound.Pop(1.0) }")? == "Sound.Pop can take `volume: Float` and `pitch: Float`, and nothing else"
         assert refusal("pub fn title(what: Int) -> String { \"{what}\" }")?.starts_with("title takes `what: Int`, and the engine has ")
-        assert refusal("pub fn about(what: String) -> String { what }")? == "about takes a String, and that's no component"
+        assert refusal("type A = { n: Int }\npub fn title(other: { a: A }) -> String { \"{other.a.n}\" }")? == "title gives a String, so it can take inputs, components and `the: { ... }`, and `other` is none of them"
     }
 }
 

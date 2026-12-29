@@ -11,12 +11,7 @@ pub struct Group {
     pub components: Vec<str>
     pub table: columns.Table
     pub entities: Vec<Entity>
-    /// Fields that the script no longer has, in case they come back.
-    shelf: Vec<Shelved> = []
 }
-
-/// A column that nothing uses, with what a new row gets in it.
-struct Shelved { column: columns.Column, start: columns.Value }
 
 /// Where an entity is, if `turn` is the entity's.
 @derive(Copy)
@@ -44,7 +39,6 @@ fn World.add(mut w: World, made: columns.Table, components: Vec<str>) -> Option<
         let e = Entity { slot, turn: w.slots[slot.to_u64()].turn }
         w.slots[slot.to_u64()] = Slot { turn: e.turn, group: g.to_u32(), row: w.groups[g].table.len + i, used: true }
         w.groups[g].entities.push(e)
-        for s in mut w.groups[g].shelf { s.column.push(s.start) }
         last = .Some(e)
     }
     w.groups[g].table.append(made)
@@ -63,7 +57,6 @@ pub fn World.remove(mut w: World, e: Entity) -> bool {
     let .Some((g, row)) = w.find(e) else { return false }
     let last = w.groups[g].entities[w.groups[g].entities.len() - 1]
     w.groups[g].table.drop_row(row)
-    for s in mut w.groups[g].shelf { s.column.drop_row(row) }
     // The last entity of the group is where this one was.
     w.groups[g].entities[row] = last
     w.groups[g].entities.truncate(w.groups[g].entities.len() - 1)

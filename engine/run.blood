@@ -18,8 +18,7 @@ struct Wanted {
 struct Order { f: u64, count: u64 = 0, arguments: Vec<columns.Value> = [] }
 
 fn Game.run(mut g: Game, i: u64) needs { rt.Code, std.tasks.Tasks } {
-    let arguments: Vec<columns.Value> = []
-    for name in g.systems[i].inputs { for x in g.inputs { if x.0 == name { arguments.push(x.1) } } }
+    let arguments = g.values_of(g.systems[i].inputs)
     let the = g.the_one(g.systems[i].the) catch { Broke { why } => {
         g.pause(i, why)
         return

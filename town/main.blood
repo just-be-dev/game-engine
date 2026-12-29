@@ -56,15 +56,14 @@ fn wanted(args: Vec<str>) -> Option<Wanted> {
 fn read(path: str) -> str needs { std.sys.Fs } fails { No } { std.sys.Fs.read_text(path) catch { _ => fail No { why: "$path can't be read" } } }
 
 /// The game in this folder.
-pub fn open(folder: str, mut files: watch.Files) -> (engine.Game, Town) needs { std.sys.Fs, rt.Code } fails { No } {
-    let g = engine.Game.open("$folder/rules.telos", [("dt", .Float(1.0 / 60.0)), ("tick", .Int(0)), ("mouse_x", .Float(0.0)), ("mouse_y", .Float(0.0)), ("click", .Bool(false))], mut files) catch { engine.Refused { why } => fail No { why } }
+pub fn open(folder: str) -> (engine.Game, Town, bound.Saves<columns.Script>) needs { std.sys.Fs, rt.Code } fails { No } {
+    let (g, saves) = engine.Game.open("$folder/rules.telos", [("dt", .Float(1.0 / 60.0)), ("tick", .Int(0)), ("mouse_x", .Float(0.0)), ("mouse_y", .Float(0.0)), ("click", .Bool(false))]) catch { engine.Refused { why } => fail No { why } }
     let t = Town.new(mut g, read("$folder/map.txt")?, CELL)?
-    (move g, move t)
+    (move g, move t, move saves)
 }
 
 fn run(w: Wanted) needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.tasks.Tasks, rt.Code, sdl.Host } fails { No } {
-    let files = watch.Files.new()
-    let (g, t) = open(w.folder, mut files)?
+    let (g, t, saves) = open(w.folder)?
     let plan = Plan.of(if w.plan == "" { "" } else { read(w.plan)? })?
     if w.hidden {
         let most = if w.seconds == 0 { 1200 } else { w.seconds }
@@ -88,7 +87,7 @@ fn run(w: Wanted) needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.tasks.Ta
     let look = window.Look { title: "Glow and murk", world, picture: w.picture.clone(), numbers: w.numbers, order: move order }
     let told: u64 = 0
     let started = false
-    window.play(mut g, "${w.folder}/rules.telos", move files, look) { mut g, mut now => {
+    window.play(mut g, "${w.folder}/rules.telos", move saves, look) { mut g, mut now => {
         if !started {
             now.speed = w.speed
             started = true

@@ -3,13 +3,15 @@
 /// The world stays where it is. A field keeps its column, so what a change of a type costs is the fields that are new.
 namespace engine
 
-/// Go on with `rules`. If it doesn't fit this engine, the game stays as it is.
-pub fn Game.update(mut g: Game, move rules: Rules) needs { rt.Code } fails { Refused } {
-    let Rules { script, words } = move rules
-    words.fit(script, g.inputs)?
-    let systems = systems_of(script, words, g.inputs)?
+/// Go on with `script`. If it doesn't fit this engine, the game stays as it is.
+pub fn Game.update(mut g: Game, move script: columns.Script) needs { rt.Code } fails { Refused } {
+    let words = words_of(script, g.inputs)?
+    let systems = systems_of(script, g.inputs)?
     let wishes = wishes_of(script)?
-    for i in 0..g.world.groups.len() { fit(mut g.world.groups[i], mut g.script, mut script, mut g.notes) }
+    for i in 0..g.world.groups.len() {
+        for c in g.world.groups[i].table.adopt(mut g.script, mut script) { g.notes.push(c.message()) }
+        g.world.groups[i].components = g.world.groups[i].table.shapes()
+    }
     g.version += 1
     g.systems = move systems
     g.wishes = move wishes
@@ -20,75 +22,12 @@ pub fn Game.update(mut g: Game, move rules: Rules) needs { rt.Code } fails { Ref
     g.say_slow()
 }
 
-/// Give the group, whose columns are those of `old_script`, the fields that its components have in `s`.
-fn fit(mut g: Group, mut old_script: columns.Script, mut s: columns.Script, mut notes: Vec<str>) needs { rt.Code } {
-    let len = g.table.len
-    let old = std.mem.take(mut g.table.columns)
-    let shelf = std.mem.take(mut g.shelf)
-    let next: Vec<columns.Column> = []
-    let kept: Vec<str> = []
-    // A component whose type is gone waits on the shelf too, so its name stays in the shelved columns only.
-    let names = g.components.clone()
-    for x in shelf { if !names.contains(x.column.shape) { names.push(x.column.shape.clone()) } }
-    for name in names {
-        let .Some(i) = s.shape(name) else {
-            if g.components.contains(name) { notes.push("$name is gone, and its values are kept in case it comes back") }
-            continue
-        }
-        kept.push(name.clone())
-        let fields = s.shapes[i].fields.clone()
-        for f in fields {
-            if take_column(mut old, name, f.name, f.kind) is .Some(c) {
-                next.push(move c)
-                continue
-            }
-            if take_shelved(mut shelf, name, f.name, f.kind) is .Some(c) {
-                next.push(move c)
-                notes.push("$name.${f.name} is back, with the values that it had")
-                continue
-            }
-            let (start, said) = starts(mut s, name, f.name, f.kind, mut notes)
-            next.push(columns.Column.filled(name, f.name, start, len))
-            notes.push("$name.${f.name} is new: ${shown(start)} $said")
-        }
+/// Go on with what was saved, if something was.
+pub fn Game.take(mut g: Game, mut saves: bound.Saves<columns.Script>) needs { std.sys.Fs, std.sys.Clock, rt.Code } {
+    let .Some(x) = saves.next() else { return }
+    g.broken = match move x {
+        .Ok(s) => match (try g.update(move s)) { .Ok(_) => "", .Err(e) => e.why.clone() }
+        .Err(e) => e.message()
     }
-    for c in move old {
-        if kept.contains(c.shape) { notes.push("${c.shape}.${c.field} is gone, and its values are kept in case it comes back") }
-        let ignored: Vec<str> = []
-        let start = starts(mut old_script, c.shape, c.field, c.kind, mut ignored).0
-        shelf.push(Shelved { column: move c, start })
-    }
-    g.components = move kept
-    g.table.columns = move next
-    g.shelf = move shelf
+    g.notes.push(if g.broken == "" { "new rules" } else { "the old rules go on: ${g.broken}" })
 }
-
-/// Take the column out of `cs` if it's there, with an `Int` made a `Float` where that is wanted.
-fn take_column(mut cs: Vec<columns.Column>, name: str, field: str, kind: columns.Kind) -> Option<columns.Column> {
-    let .Some(i) = cs.find_index({ c => c.shape == name && c.field == field }) else { return .None }
-    if cs[i].kind == kind { return .Some(cs.swap_remove(i) ?? { return .None }) }
-    if !(cs[i].kind is .Int) || !(kind is .Float) { return .None }
-    let c = cs.swap_remove(i) ?? { return .None }
-    .Some(columns.Column { shape: name.clone(), field: field.clone(), kind: .Float, floats: [n.to_f64() for n in c.ints], ints: [] })
-}
-
-fn take_shelved(mut shelf: Vec<Shelved>, name: str, field: str, kind: columns.Kind) -> Option<columns.Column> {
-    let .Some(i) = shelf.find_index({ x => x.column.shape == name && x.column.field == field && x.column.kind == kind }) else { return .None }
-    let Shelved { column, .. } = shelf.swap_remove(i) ?? { return .None }
-    .Some(move column)
-}
-
-/// What a new field starts with, and where that is from.
-fn starts(mut s: columns.Script, name: str, field: str, kind: columns.Kind, mut notes: Vec<str>) -> (columns.Value, str) needs { rt.Code } {
-    for i in 0..s.functions.len() {
-        if !s.functions[i].params.is_empty() || s.functions[i].gives.len() != 1 || s.functions[i].gives[0] != name { continue }
-        let maker = s.functions[i].name.clone()
-        match (try s.make(i, [])) {
-            .Ok(t) => if t.find(name, field) is .Some(c) { return (t.columns[c].get(0), "everywhere, from $maker") }
-            .Err(e) => notes.push("$maker can't say what $name.$field starts with: ${e.why}")
-        }
-    }
-    (match kind { .Float => columns.Value.Float(0.0), .Int => .Int(0), .Bool => .Bool(false) }, "everywhere, as no function without parameters gives a $name")
-}
-
-fn shown(v: columns.Value) -> str { match v { .Float(x) => "$x", .Int(n) => "$n", .Bool(b) => "$b" } }

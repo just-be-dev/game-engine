@@ -17,7 +17,7 @@ fn first(g: engine.Game, component: str, of: str, field: str) -> i64 {
 
 test "roads cross, go along what is there, and are taken away with what waits on them" {
     provide { std.sys.SystemFs, std.tasks.PoolTasks, rt.Code.None } {
-        let (g, t) = open(GLOW, mut watch.Files.new())?
+        let (g, t, _) = open(GLOW)?
         assert g.take_notes() == [] && t.goods.is_empty()
         t.lay(mut g, (10, 5), (10, 11))?
         assert t.roads.len() == 2 && t.flags[t.roads[0].ends.1].roads.len() == 2
@@ -42,7 +42,7 @@ test "roads cross, go along what is there, and are taken away with what waits on
 
 test "goods go from where they are to where they're wanted, and none gets lost" {
     provide { std.sys.SystemFs, std.tasks.PoolTasks, rt.Code.None } {
-        let (g, t) = open(GLOW, mut watch.Files.new())?
+        let (g, t, _) = open(GLOW)?
         let mill = t.build(mut g, "sawmill", 9, 5)?
         assert (try t.build(mut g, "mine", 12, 5)) is .Err(No { why }) && why == "It can't stand on this ground."
         assert (try t.build(mut g, "farm", 9, 5)).is_err()
@@ -67,7 +67,7 @@ test "goods go from where they are to where they're wanted, and none gets lost" 
 
 test "the mouse builds, lays the road that belongs to it, and kindles" {
     provide { std.sys.SystemFs, std.tasks.PoolTasks, rt.Code.None } {
-        let (g, t) = open(GLOW, mut watch.Files.new())?
+        let (g, t, _) = open(GLOW)?
         let h = Hand {}
         let now = window.Now {}
         h.turn(mut t, mut g, mut now)
