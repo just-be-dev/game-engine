@@ -57,6 +57,9 @@ pub fn Game.say(mut g: Game) -> Vec<(str, str)> needs { rt.Code } {
     out
 }
 
+/// There is a function of this name that says something for the window.
+pub fn Game.can_say(g: Game, name: str) -> bool { g.words.any({ w => w.name == name && w.own.is_empty() }) }
+
 /// What the script says of a thing: the text of every function that takes components which this one has.
 pub fn Game.about(mut g: Game, e: Entity) -> Vec<str> needs { rt.Code } {
     let out: Vec<str> = []

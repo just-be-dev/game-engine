@@ -1,0 +1,349 @@
+/// A play test: a script in Telos that plays the game with the mouse and the keys, as a person does, and says what it should see.
+///
+/// Each `pub fn` that takes nothing is a test, and gets a game of its own. It imports what it can do from `player`, which is `PLAYER` here.
+/// Files beside it can be imported, too. The game goes on only while the script waits, so a test always goes the same way.
+namespace window
+
+pub const PLAYER: str = "/// What a play test can do, and what it can see.
+///
+/// x and y are in the world, as in `Position`. What the script does takes one frame, and what it sees takes no time.
+pub effect Player =
+    /// Move the mouse there.
+    | Point(x: Float, y: Float) -> ()
+    | Click(x: Float, y: Float) -> ()
+    | RightClick(x: Float, y: Float) -> ()
+    /// Click the button with this name.
+    | Button(name: String) -> ()
+    /// Press a key: \"space\", \"enter\", \"escape\", \"up\", \"down\", \"left\", \"right\", a letter or a digit.
+    | Key(name: String) -> ()
+    /// Hold a key down for so many seconds.
+    | Hold(name: String, seconds: Float) -> ()
+    /// Let the game go on for so many seconds of its time.
+    | Wait(seconds: Float) -> ()
+    /// What the game's function of this name says now.
+    | Says(name: String) -> String
+    /// What stands beside the mouse.
+    | Hint -> String
+    /// How many things have this component.
+    | Count(component: String) -> Int
+    /// A number of the first thing with this component. True is 1.
+    | Number(component: String, field: String) -> Float
+    /// The rules have played this sound since the last time you asked.
+    | Heard(sound: String) -> Bool
+    /// Save what is to be seen as a picture of this name.
+    | Picture(name: String) -> ()
+    /// If it isn't so, the test ends here.
+    | Check(ok: Bool, what: String) -> ()
+
+/// Wait until it's so. The test ends if that takes more than so many seconds.
+pub fn wait_until(what: String, seconds: Float, so: fn() -> Bool requires Player) -> () requires Player {
+    mut left = seconds
+    mut there = so()
+    while there == false && left > 0.0 {
+        Player.Wait(0.1)
+        left = left - 0.1
+        there = so()
+    }
+    Player.Check(there, \"{what}, but not within {seconds} seconds\")
+}
+"
+
+/// The tests in a file.
+pub struct Playtests { pub names: Vec<str>, program: embed.Program }
+
+/// One that is being played.
+pub struct Playtest {
+    pub name: str
+    run: embed.Execution
+    /// What the script waits for.
+    asked: Option<embed.Token> = .None
+    /// For so many ticks. The first frame is there before the script begins.
+    left: u64 = 1
+    heard: Vec<str> = []
+    /// Where its pictures go.
+    pub to: str
+    pub pictures: Vec<str> = []
+    /// Why it ended, or empty if all went well.
+    pub why: str = ""
+    over: bool = false
+}
+
+enum Next { Frame, Picture(str), Over }
+
+/// Read the tests in a file.
+pub fn Playtests.open(path: str) -> Playtests needs { std.sys.Fs } fails { bound.LoadError } {
+    let folder = std.path.parent(path) ?? "."
+    let there = std.sys.Fs.list(folder) catch { _ => fail bound.LoadError.Refused("$folder can't be read") }
+    let texts: Map<str, str> = Map.new()
+    for f in there { if f.name.ends_with(ENDING) {
+        let text = std.sys.Fs.read_text(std.path.join(folder, f.name)) catch { _ => continue }
+        texts.insert(module_of(f.name), text)
+    } }
+    let name = module_of(std.path.file_name(path) ?? path)
+    if !texts.contains(name) { fail bound.LoadError.Refused("$path can't be read") }
+    texts.insert("player", PLAYER.clone())
+    Playtests.of(provide { modules.Host.Memory(move texts) } { bound.Program.load(name)? })?
+}
+
+/// The effect of `PLAYER`, as its module names it.
+const NAME: str = "Player@player"
+
+const ENDING: str = ".telos"
+
+fn module_of(file: str) -> str { std.text.strip_suffix(file, ENDING) ?? file }
+
+fn Playtests.of(move p: bound.Program) -> Playtests fails { bound.LoadError } {
+    let public = [d.linked.clone() for d in p.linked.declarations if d.visibility.is_public()]
+    let program = bound.Script.from_program<embed.Program>(move p)?
+    let names: Vec<str> = []
+    for n in program.entries() { if public.contains(n) {
+        let s = program.signature(n) catch { _ => continue }
+        if !s.params.is_empty() || !s.requirements.contains(NAME) { continue }
+        for r in s.requirements { if r != NAME { fail bound.LoadError.Refused("$n needs $r, and a play test has only Player") } }
+        names.push(n.clone())
+    } }
+    Playtests { names: move names, program: move program }
+}
+
+/// Begin the test of this name.
+pub fn Playtests.start(p: Playtests, name: str, to: str) -> Playtest fails { bound.LoadError } {
+    let run = p.program.start(name, [], [NAME], embed.Limits {}) catch { e => fail bound.LoadError.Refused(e.message()) }
+    Playtest { name: name.clone(), run: move run, to: to.clone() }
+}
+
+pub fn Playtest.is_over(p: Playtest) -> bool { p.over }
+
+fn Playtest.end(mut p: Playtest, why: str) -> Next {
+    p.why = why.clone()
+    p.over = true
+    .Over
+}
+
+/// The keys by their names.
+fn key_named(name: str) -> Option<u32> {
+    match name {
+        "up" => .Some(UP)
+        "down" => .Some(DOWN)
+        "left" => .Some(LEFT)
+        "right" => .Some(RIGHT)
+        "space" => .Some(SPACE)
+        "enter" => .Some(ENTER)
+        "escape" => .Some(ESCAPE)
+        "0" => .Some(ONE + 9)
+        _ => {
+            if name.len() != 1 { return .None }
+            let c = name.byte(0)
+            // Letters start at 4, and digits at 30.
+            if c >= 97 && c <= 122 { .Some(c.to_u32() - 97 + 4) } else if c >= 49 && c <= 57 { .Some(c.to_u32() - 49 + ONE) } else { .None }
+        }
+    }
+}
+
+/// Do what the script does next, up to where the game goes on. What it sees is as of the last frame.
+fn Playtest.next(mut p: Playtest, mut g: engine.Game, mut now: Now, world: (f32, f32)) -> Next needs { rt.Code } {
+    for s in g.take_sounds() { p.heard.push(s.sound.clone()) }
+    if p.over { return .Over }
+    if p.left > 0 { return .Frame }
+    if !g.trouble().is_empty() { return p.end(g.trouble()[0]) }
+    now.keys.held.clear()
+    p.run_on(mut g, mut now, world) catch {
+        Failed { why } => return p.end(why)
+        e => return p.end(e.message())
+    }
+}
+
+struct Failed { why: str }
+
+fn Playtest.run_on(mut p: Playtest, mut g: engine.Game, mut now: Now, world: (f32, f32)) -> Next needs { rt.Code } fails { Failed, embed.CallError } {
+    loop {
+        if p.asked is .Some(t) { p.run.complete(t, .Unit)? }
+        p.asked = .None
+        let o = match p.run.step_with(100_000_000)? {
+            .Suspended(o) => o.clone()
+            .Done(_) => return p.end("")
+            _ => fail Failed { why: "the script goes on without the game" }
+        }
+        if p.sees(mut g, now, o.request)? is .Some(v) {
+            p.run.complete(o.token, v)?
+            continue
+        }
+        p.asked = .Some(o.token)
+        if o.request.op == "Picture" { return .Picture(text_of(o.request.args[0])) }
+        p.does(mut now, o.request, world)?
+        if p.left > 0 { return .Frame }
+    }
+}
+
+/// The answer to a question, if it is one.
+fn Playtest.sees(mut p: Playtest, mut g: engine.Game, now: Now, r: embed.Request) -> Option<embed.HostValue> needs { rt.Code } fails { Failed } {
+    let words = [text_of(a) for a in r.args]
+    match r.op {
+        "Says" => {
+            for (name, text) in g.say() { if name == words[0] { return .Some(embed.HostValue.string(text)) } }
+            // One whose `the` isn't there says nothing. One that isn't there at all is a mistake.
+            if !g.can_say(words[0]) { fail Failed { why: "the game has no `${words[0]}` to say" } }
+            .Some(embed.HostValue.string(""))
+        }
+        "Hint" => .Some(embed.HostValue.string(std.text.join(now.hint, "\n")))
+        "Count" => {
+            let n: u64 = 0
+            if g.fields_of(words[0]).is_empty() { fail Failed { why: "the game has no component `${words[0]}` with a field" } }
+            for w in g.world.groups { if w.components.contains(words[0]) { n += w.table.len } }
+            .Some(embed.HostValue.int(n.to_i64()))
+        }
+        "Number" => {
+            for w in g.world.groups { if w.table.len > 0 && w.table.find(words[0], words[1]) is .Some(c) {
+                return .Some(.Float(match w.table.columns[c].get(0) {
+                    .Float(x) => x
+                    .Int(n) => n.to_f64()
+                    .Bool(b) => if b { 1.0 } else { 0.0 }
+                }))
+            } }
+            fail Failed { why: "nothing has a `${words[1]}` in a `${words[0]}`" }
+        }
+        "Heard" => {
+            let there = p.heard.contains(words[0])
+            p.heard.retain { s => s != words[0] }
+            .Some(.Bool(there))
+        }
+        "Check" => {
+            if r.args[0] is .Bool(false) { fail Failed { why: words[1].clone() } }
+            .Some(.Unit)
+        }
+        _ => .None
+    }
+}
+
+fn text_of(v: embed.HostValue) -> str { if v is .String(s) { s.clone() } else { "" } }
+
+/// Seconds as ticks, one at least.
+fn ticks_in(v: embed.HostValue) -> u64 { if v is .Float(s) && s > 0.0 { std.num.max((s * 60.0 + 0.5).to_u64(), 1) } else { 1 } }
+
+/// Do it, with the mouse and the keys.
+fn Playtest.does(mut p: Playtest, mut now: Now, r: embed.Request, world: (f32, f32)) fails { Failed } {
+    p.left = 1
+    match r.op {
+        "Wait" => p.left = ticks_in(r.args[0])
+        "Key" | "Hold" => {
+            let name = text_of(r.args[0])
+            let .Some(key) = key_named(name) else { fail Failed { why: "there's no key `$name`" } }
+            now.keys.fresh.push(key)
+            if r.op == "Hold" {
+                now.keys.held.push(key)
+                p.left = ticks_in(r.args[1])
+            }
+        }
+        "Button" => {
+            let name = text_of(r.args[0])
+            let names = [b.name.clone() for b in now.buttons]
+            let .Some(i) = names.find_index({ n => n == name }) else { fail Failed { why: "there's no button `$name`, only ${std.text.join(names, ", ")}" } }
+            let (x, y) = place(i, names.len(), (now.mouse.wide, now.mouse.high))
+            now.mouse.at_x = x + BUTTON.0 / 2.0
+            now.mouse.at_y = y + BUTTON.1 / 2.0
+            now.mouse.find(world)
+            now.mouse.left = true
+        }
+        op => {
+            let (.Float(x), .Float(y)) = (r.args[0].clone(), r.args[1].clone()) else { fail Failed { why: "a place is two numbers" } }
+            let f = fit(world, (now.mouse.wide, now.mouse.high))
+            now.mouse.at_x = f.left + x.to_f32() * f.scale
+            now.mouse.at_y = f.top + y.to_f32() * f.scale
+            now.mouse.find(world)
+            now.mouse.left = op == "Click"
+            now.mouse.right = op == "RightClick"
+        }
+    }
+}
+
+/// How a game is left when a test ends: what it says, and how many there are of each kind of thing.
+fn told_by(mut g: engine.Game, now: Now) -> str needs { rt.Code } {
+    let out: Vec<str> = ["${g.ticks / 60} s"]
+    for (name, text) in g.say() { if text != "" { out.push("$name says ${quoted(text)}") } }
+    if !now.hint.is_empty() { out.push("the mouse is on ${quoted(std.text.join(now.hint, "\n"))}") }
+    let kinds: Vec<(str, u64)> = []
+    for w in g.world.groups { for c in w.components {
+        if w.table.len == 0 { continue }
+        match kinds.find_index({ k => k.0 == c }) {
+            .Some(i) => kinds[i].1 += w.table.len
+            .None => kinds.push((c.clone(), w.table.len))
+        }
+    } }
+    kinds.sort_by({ a, b => a.0.cmp(b.0) })
+    out.push(std.text.join(["${k.1} ${k.0}" for k in kinds], ", "))
+    std.text.join(out, "\n    ")
+}
+
+fn quoted(t: str) -> str { "\"${std.text.replace(t, "\n", " / ")}\"" }
+
+/// Play a test to its end. `turn` is as for `play`. When it's `seen`, it goes at the pace of the game in a window, and otherwise as fast
+/// as it can, and only pictures take a graphics card.
+pub fn play_test(mut g: engine.Game, folder: str, look: Look, mut p: Playtest, seen: bool, turn: |mut engine.Game, mut Now| -> bool) needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.tasks.Tasks, rt.Code, sdl.Host } fails { NoWindow } {
+    let size = (look.world.0 * 2.0, look.world.1 * 2.0)
+    let shelf = Shelf { folder: folder.clone() }
+    let frame = Frame {}
+    let there = seen
+    if seen {
+        let _ = open(size, look.title, true)?
+        shelf.letters = sdl.Host.letters()
+    }
+    let now = Now { mouse: Mouse { wide: size.0, high: size.1 } }
+    let due = std.perf.now_ns()
+    loop {
+        let next = p.next(mut g, mut now, look.world)
+        let name = match next {
+            .Picture(n) => n.clone()
+            .Over => if p.why == "" { "" } else { p.name.clone() }
+            .Frame => ""
+        }
+        if name != "" {
+            if !there {
+                let opened = try open(size, look.title, false)
+                there = opened.is_ok()
+                shelf.letters = if there { sdl.Host.letters() } else { -1 }
+            }
+            if there {
+                shelf.look(mut g)
+                frame.paint(mut g, now, look, shelf)
+                let path = "${p.to}/$name.png"
+                let _ = try std.sys.Fs.make_dir_all(p.to)
+                if frame.show(true) && provide { std.mem.Arena } { sdl.Host.save(c_text(path)) } { p.pictures.push(path) }
+            }
+        }
+        if next is .Over { break }
+        if next is .Picture(_) { continue }
+        let _ = turn(mut g, mut now)
+        now.keys.settle()
+        now.mouse.settle()
+        let ticks = if now.paused { 0 } else { now.speed }
+        for _ in 0..ticks { g.tick() }
+        p.left -= std.num.min(p.left, std.num.max(ticks, 1))
+        if seen {
+            if !sdl.Host.look() {
+                let _ = p.end("the window was closed")
+                break
+            }
+            shelf.look(mut g)
+            frame.paint(mut g, now, look, shelf)
+            let _ = frame.show(false)
+            due += engine.FRAME_NS
+            let at = std.perf.now_ns()
+            if at < due { sdl.Host.wait(due - at) } else { due = at }
+        }
+    }
+    if p.why != "" { std.sys.Stdio.eprintln("${p.name}: ${p.why}\n    ${told_by(mut g, now)}") } else { std.sys.Stdio.eprintln("${p.name}: ok, ${g.ticks / 60} s of the game") }
+    for x in p.pictures { std.sys.Stdio.eprintln("    $x") }
+    if there { sdl.Host.close() }
+}
+
+/// Play each test in `path` with `one`, which makes a new game and calls `play_test`. False if one failed.
+pub fn play_tests(path: str, to: str, one: |mut Playtest|) -> bool needs { std.sys.Fs, std.sys.Stdio } fails { bound.LoadError } {
+    let all = Playtests.open(path)?
+    if all.names.is_empty() { fail bound.LoadError.Refused("$path has no `pub fn` that takes nothing and requires Player") }
+    let fine = true
+    for name in all.names {
+        let p = all.start(name, to)?
+        one(mut p)
+        if p.why != "" || !p.over { fine = false }
+    }
+    fine
+}

@@ -27,6 +27,12 @@ depends = ["build"]
 raw = true
 run = "out/town games/glow"
 
+[tasks.playtest]
+description = "Play both games with the scripts in their tests/, which click and press keys. With --watch, in a window"
+depends = ["build"]
+raw = true
+run = "games/playtest.sh"
+
 [tasks.balance]
 description = "Let the program play games/glow in four ways, and compare them"
 depends = ["build"]

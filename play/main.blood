@@ -1,12 +1,12 @@
 /// Play the game in a folder: its rules are in `rules.telos`, its pictures in `pictures/` and its sounds in `sounds/`.
 namespace play
 
-const USAGE: str = "usage: play [OPTION] FOLDER [SECONDS]\n\n  --numbers          show how fast it goes\n  --picture FILE     save the last frame as a PNG\n\nIt runs until you close the window, or for so many seconds. Save FOLDER/rules.telos to change the rules."
+const USAGE: str = "usage: play [OPTION] FOLDER [SECONDS]\n\n  --test FILE        run the play tests in this file\n  --watch            with --test: in a window, at the pace of the game\n  --numbers          show how fast it goes\n  --picture FILE     save the last frame as a PNG\n\nIt runs until you close the window, or for so many seconds. Save FOLDER/rules.telos to change the rules."
 
 /// How much of the world is to be seen, from 0, 0 in the corner at the top left.
 pub const WORLD: (f32, f32) = (400.0, 300.0)
 
-struct Wanted { folder: str = "", picture: str = "", numbers: bool = false, seconds: u64 = 0 }
+struct Wanted { folder: str = "", tests: str = "", watch: bool = false, picture: str = "", numbers: bool = false, seconds: u64 = 0 }
 
 pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock } {
     let .Some(w) = wanted(std.os.args()) else {
@@ -15,12 +15,14 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Cloc
     }
     let path = "${w.folder}/rules.telos"
     provide { std.tasks.PoolTasks, rt.Code.None, sdl.Host } {
+        let look = window.Look { title: std.path.file_name(w.folder) ?? w.folder, world: WORLD, picture: w.picture.clone(), numbers: w.numbers }
+        if w.tests != "" { return play_the_tests(w, look, path) }
         let (g, saves) = open(path) catch { engine.Refused { why } => {
             std.sys.Stdio.eprintln(why)
             return 1
         } }
         let told: u64 = 0
-        window.play(mut g, path, move saves, window.Look { title: std.path.file_name(w.folder) ?? w.folder, world: WORLD, picture: w.picture.clone(), numbers: w.numbers }) { mut g, mut now => {
+        window.play(mut g, path, move saves, look) { mut g, mut now => {
             let (x, y) = now.keys.steer()
             steer(mut g, x, y, now.keys.go())
             for n in g.take_notes() { std.sys.Stdio.eprintln("${g.ticks / 60} s: $n") }
@@ -35,6 +37,29 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Cloc
         } }
     }
     0
+}
+
+/// Play the tests in a file, each in a game of its own.
+fn play_the_tests(w: Wanted, look: window.Look, path: str) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.tasks.Tasks, rt.Code, sdl.Host } {
+    let broken = false
+    let fine = window.play_tests(w.tests, "out/playtest") { mut p =>
+        let ran = try {
+            let (g, _) = open(path)?
+            window.play_test(mut g, w.folder, look, mut p, w.watch) { mut g, mut now =>
+                let (x, y) = now.keys.steer()
+                steer(mut g, x, y, now.keys.go())
+                true
+            } catch { window.NoWindow { why } => fail engine.Refused { why } }
+        }
+        if ran is .Err(engine.Refused { why }) {
+            broken = true
+            std.sys.Stdio.eprintln(why)
+        }
+    } catch { e => {
+        std.sys.Stdio.eprintln(e.message())
+        return 1
+    } }
+    if fine && !broken { 0 } else { 1 }
 }
 
 /// The game whose rules are in `path`. A rule can take each of these by its name.
@@ -56,10 +81,11 @@ fn wanted(args: Vec<str>) -> Option<Wanted> {
     while i < args.len() {
         match args[i] {
             "--numbers" => w.numbers = true
-            "--picture" => {
+            "--watch" => w.watch = true
+            "--picture" | "--test" => {
                 i += 1
                 if i == args.len() { return .None }
-                w.picture = args[i].clone()
+                if args[i - 1] == "--test" { w.tests = args[i].clone() } else { w.picture = args[i].clone() }
             }
             a => {
                 if a.starts_with("-") { return .None }

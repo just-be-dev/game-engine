@@ -1,12 +1,12 @@
 /// Play a settlement in a folder: `rules.telos`, `map.txt`, and `pictures/` and `sounds/`.
 namespace town
 
-const USAGE: str = "usage: town [OPTION] FOLDER [SECONDS]\n\n  --plan FILE        let the program play these steps\n  --no-window        without a window, as fast as it goes, and tell how it went\n  --numbers          show how fast it goes\n  --speed N          so many times as fast, as F does with 4\n  --picture FILE     save the last frame as a PNG\n\nIt runs until you close the window, or for so many seconds. Save FOLDER/rules.telos to change the rules."
+const USAGE: str = "usage: town [OPTION] FOLDER [SECONDS]\n\n  --plan FILE        let the program play these steps\n  --test FILE        run the play tests in this file\n  --watch            with --test: in a window, at the pace of the game\n  --no-window        without a window, as fast as it goes, and tell how it went\n  --numbers          show how fast it goes\n  --speed N          so many times as fast, as F does with 4\n  --picture FILE     save the last frame as a PNG\n\nIt runs until you close the window, or for so many seconds. Save FOLDER/rules.telos to change the rules."
 
 /// As wide as the pictures of the ground.
 const CELL: f64 = 16.0
 
-struct Wanted { folder: str = "", plan: str = "", picture: str = "", hidden: bool = false, numbers: bool = false, speed: u64 = 1, seconds: u64 = 0 }
+struct Wanted { folder: str = "", plan: str = "", tests: str = "", watch: bool = false, picture: str = "", hidden: bool = false, numbers: bool = false, speed: u64 = 1, seconds: u64 = 0 }
 
 pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock } {
     let .Some(w) = wanted(std.os.args()) else {
@@ -14,7 +14,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Cloc
         return 64
     }
     provide { std.tasks.PoolTasks, rt.Code.None, sdl.Host } {
-        let ran = try run(w)
+        let ran = try { if w.tests == "" { run(w)? } else { play_the_tests(w)? } }
         if ran is .Err(No { why }) {
             std.sys.Stdio.eprintln(why)
             return 1
@@ -30,12 +30,14 @@ fn wanted(args: Vec<str>) -> Option<Wanted> {
     while i < args.len() {
         match args[i] {
             "--numbers" => w.numbers = true
+            "--watch" => w.watch = true
             "--no-window" => w.hidden = true
-            "--plan" | "--picture" | "--speed" => {
+            "--plan" | "--picture" | "--speed" | "--test" => {
                 i += 1
                 if i == args.len() { return .None }
                 match args[i - 1] {
                     "--plan" => w.plan = args[i].clone()
+                    "--test" => w.tests = args[i].clone()
                     "--picture" => w.picture = args[i].clone()
                     _ => w.speed = std.num.parse_u64(args[i]) ?? { return .None }
                 }
@@ -62,6 +64,30 @@ pub fn open(folder: str) -> (engine.Game, Town, bound.Saves<columns.Script>) nee
     (move g, move t, move saves)
 }
 
+fn look_at(folder: str, t: Town) -> window.Look {
+    let world = (t.wide.to_f32() * CELL.to_f32(), (t.high + 2).to_f32() * CELL.to_f32())
+    window.Look { title: "Glow and murk", world, order: ["Ground", "Road", "Flag", "Site", "Carrier"] }
+}
+
+/// Play the tests in a file, each in a game of its own.
+fn play_the_tests(w: Wanted) needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.tasks.Tasks, rt.Code, sdl.Host } fails { No } {
+    let map = read("${w.folder}/map.txt")?
+    let wrong = ""
+    let fine = window.play_tests(w.tests, "out/playtest") { mut p =>
+        let ran = try {
+            let (g, t, _) = open(w.folder)?
+            let (plan, hand) = (Plan.of("")?, Hand {})
+            window.play_test(mut g, w.folder, look_at(w.folder, t), mut p, w.watch) { mut g, mut now =>
+                turn(mut g, mut t, mut plan, mut hand, map, mut now)
+                true
+            } catch { window.NoWindow { why } => fail No { why } }
+        }
+        if ran is .Err(No { why }) { wrong = why.clone() }
+    } catch { e => fail No { why: e.message() } }
+    if wrong != "" { fail No { why: move wrong } }
+    if !fine { fail No { why: "Not all of ${w.tests} went well." } }
+}
+
 fn run(w: Wanted) needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.tasks.Tasks, rt.Code, sdl.Host } fails { No } {
     let (g, t, saves) = open(w.folder)?
     let plan = Plan.of(if w.plan == "" { "" } else { read(w.plan)? })?
@@ -82,9 +108,9 @@ fn run(w: Wanted) needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.tasks.Ta
     }
     let map = read("${w.folder}/map.txt")?
     let hand = Hand {}
-    let world = (t.wide.to_f32() * CELL.to_f32(), (t.high + 2).to_f32() * CELL.to_f32())
-    let order = [x.clone() for x in ["Ground", "Road", "Flag", "Site", "Carrier"]]
-    let look = window.Look { title: "Glow and murk", world, picture: w.picture.clone(), numbers: w.numbers, order: move order }
+    let look = look_at(w.folder, t)
+    look.picture = w.picture.clone()
+    look.numbers = w.numbers
     let told: u64 = 0
     let started = false
     window.play(mut g, "${w.folder}/rules.telos", move saves, look) { mut g, mut now => {

@@ -1,0 +1,57 @@
+// What a player does first, with the mouse and the keys. Run it with `mise run playtest`.
+
+import std/string
+import player {Player, wait_until}
+
+/// The middle of a cell of the map, counted from the top left.
+fn at(cell: Int) -> Float {
+    Float.from(cell * 16 + 8)
+}
+
+fn click(x: Int, y: Int) -> () requires Player {
+    Player.Click(at(x), at(y))
+}
+
+/// Put a building up, and lay its road to the building or the road over there.
+fn build(name: String, x: Int, y: Int, to_x: Int, to_y: Int) -> () requires Player {
+    Player.Button(name)
+    click(x, y)
+    click(to_x, to_y)
+}
+
+pub fn boards_reach_the_lighthouse() -> () requires Player {
+    let roads = Player.Count("Road")
+    build("sawmill", 8, 6, 6, 7)
+    build("woodcutter", 4, 2, 8, 6)
+    Player.Check(Player.Count("Road") > roads, "the clicks lay roads")
+    // The storehouse is far from the lighthouse, so there's a flag half way.
+    Player.Key("1")
+    click(6, 8)
+    click(14, 9)
+    click(26, 16)
+    Player.Key("escape")
+    wait_until("a board gets there", 90.0) fn {
+        string.contains(Player.Says("goal"), "1 of")
+    }
+    Player.Picture("boards")
+}
+
+pub fn space_stops_the_game() -> () requires Player {
+    let before = Player.Number("Round", "time")
+    Player.Key("space")
+    Player.Wait(2.0)
+    Player.Check(Player.Number("Round", "time") <= before + 0.1, "the time stands still")
+    Player.Key("space")
+    Player.Wait(2.0)
+    Player.Check(Player.Number("Round", "time") > before + 1.5, "it goes on")
+}
+
+pub fn a_mine_needs_rock() -> () requires Player {
+    let there = Player.Count("Site")
+    Player.Button("mine")
+    click(10, 12)
+    Player.Check(Player.Count("Site") == there, "nothing is built on a meadow")
+    Player.Check(string.contains(Player.Hint, "this ground"), "it says why")
+    click(25, 3)
+    Player.Check(Player.Count("Site") == there + 1, "a mine stands on the rock")
+}

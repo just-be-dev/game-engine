@@ -1,0 +1,34 @@
+// A round of Swarm, with the keys. Run it with `mise run playtest`.
+
+import player {Player, wait_until}
+
+fn playing() -> Bool requires Player {
+    Player.Number("Round", "playing") == 1.0
+}
+
+pub fn space_starts_a_round() -> () requires Player {
+    Player.Check(playing() == false, "nothing goes on before the space bar")
+    Player.Key("space")
+    Player.Check(playing(), "the space bar starts a round")
+    Player.Check(Player.Heard("start"), "it sounds")
+    wait_until("the swarm comes", 5.0) fn {
+        Player.Count("Chaser") > 0
+    }
+}
+
+pub fn the_arrows_move_the_player() -> () requires Player {
+    Player.Key("space")
+    let x = Player.Number("Position", "x")
+    Player.Hold("right", 0.5)
+    Player.Check(Player.Number("Position", "x") > x + 30.0, "the player goes to the right")
+}
+
+pub fn standing_still_loses() -> () requires Player {
+    Player.Key("space")
+    wait_until("they catch the player", 60.0) fn {
+        playing() == false
+    }
+    Player.Check(Player.Heard("caught"), "it sounds")
+    Player.Check(Player.Number("Round", "best") > 0.0, "the time is the best so far")
+    Player.Picture("caught")
+}

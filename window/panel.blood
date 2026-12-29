@@ -26,15 +26,20 @@ fn Mouse.look(mut m: Mouse, world: (f32, f32)) needs { sdl.Host } {
     let at: [f32; 2] = [0.0, 0.0]
     let buttons = sdl.Host.mouse(mut at[..])
     let (wide, high, _) = room()
-    let f = fit(world, (wide, high))
     m.at_x = at[0]
     m.at_y = at[1]
     m.wide = wide
     m.high = high
-    m.x = ((at[0] - f.left) / f.scale).to_f64()
-    m.y = ((at[1] - f.top) / f.scale).to_f64()
+    m.find(world)
     m.left = m.left || buttons & 1 != 0
     m.right = m.right || buttons & 2 != 0
+}
+
+/// Where that is in the world.
+fn Mouse.find(mut m: Mouse, world: (f32, f32)) {
+    let f = fit(world, (m.wide, m.high))
+    m.x = ((m.at_x - f.left) / f.scale).to_f64()
+    m.y = ((m.at_y - f.top) / f.scale).to_f64()
 }
 
 fn Mouse.settle(mut m: Mouse) {
